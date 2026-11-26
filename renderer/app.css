@@ -64,3 +64,25 @@ select,input[type=text],input[type=number]{background:var(--pn);color:var(--tx);
 #nav a{padding:7px 14px}
 .factor{display:flex;justify-content:space-between;gap:12px;padding:3px 0}
 #navLinks{gap:1px}#nav{gap:2px;padding:8px 10px}#nav a{padding:5px 14px;font-size:13px}#nav .grp{padding:9px 8px 1px}
+/* 0.2.1: readable sidebar + themed scrollbars */
+#nav a{color:#c5cbd8;font-size:13.5px}
+body.light #nav a{color:#3a4152}
+#nav a:hover{color:var(--tx)}
+#nav a.on{color:#fff}
+#nav .grp{color:#9aa3b5;font-size:11.5px}
+body.light #nav .grp{color:#556}
+#adminTag{color:#aab2c2}
+*{scrollbar-width:thin;scrollbar-color:#4b5163 transparent}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#4b5163;border-radius:4px}
+::-webkit-scrollbar-thumb:hover{background:#6a7288}
+::-webkit-scrollbar-corner{background:transparent}
+/* 0.2.1 roomy menu: dividers between groups, collapsible groups */
+#nav{padding:10px 10px;gap:0}
+#navLinks{gap:2px}
+#nav a{padding:8px 14px;font-size:13.5px;border-radius:8px;margin:0 2px}
+#nav .grp{display:flex;justify-content:space-between;align-items:center;cursor:pointer;user-select:none;margin-top:10px;padding:12px 10px 6px;border-top:1px solid var(--pn2);font-size:11px;letter-spacing:.08em}
+#nav .grp:first-child{margin-top:0;border-top:0}
+#nav .grp:hover{color:var(--tx)}
+#nav .grp i{font-style:normal;font-size:10px;opacity:.8}

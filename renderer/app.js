@@ -33,7 +33,14 @@ function applyLang() {
   document.body.classList.toggle('light', s.theme === 'light');
 }
 function renderNav() {
-  $('#navLinks').replaceChildren(...groups.flatMap(([g, ps]) => [h('div', { class: 'grp' }, T('grp_' + g)), ...ps.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, navName(p)))]));
+  if (!state.open) state.open = {};
+  const owner = groups.find(([, ps]) => ps.includes(state.page));
+  if (owner && state.lastOwner !== state.page) { state.open[owner[0]] = true; state.lastOwner = state.page; }
+  $('#navLinks').replaceChildren(...groups.flatMap(([g, ps]) => {
+    const open = state.open[g] === true;
+    return [h('div', { class: 'grp', onclick: () => { state.open[g] = !open; renderNav(); } }, h('span', {}, T('grp_' + g)), h('i', {}, open ? '\u25BE' : '\u25B8')),
+      ...(open ? ps.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, navName(p))) : [])];
+  }));
   const tag = $('#adminTag');
   if (state.sys) tag.replaceChildren(...(state.sys.admin ? [h('span', { class: 'ok' }, '● ' + T('admin'))] : [h('span', {}, T('notAdmin')), h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))]));
 }
