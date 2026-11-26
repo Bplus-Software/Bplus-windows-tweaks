@@ -86,3 +86,9 @@ body.light #nav .grp{color:#556}
 #nav .grp:first-child{margin-top:0;border-top:0}
 #nav .grp:hover{color:var(--tx)}
 #nav .grp i{font-style:normal;font-size:10px;opacity:.8}
+#job{position:fixed;bottom:16px;inset-inline-start:216px;inset-inline-end:16px;max-width:560px;background:var(--pn);border:1px solid var(--ac);border-radius:12px;padding:10px 14px;z-index:8;box-shadow:0 6px 24px #0006}
+#job[hidden]{display:none}
+#job .jt{color:var(--mu);font-size:13px;margin:4px 0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#job .bar{margin-top:0}
+.bar.ind i{width:35%!important;animation:ind 1.2s ease-in-out infinite alternate;position:relative}
+@keyframes ind{from{margin-inline-start:0}to{margin-inline-start:65%}}

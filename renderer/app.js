@@ -149,7 +149,7 @@ function privacy(m) {
   let picked = [];
   const go2 = h('button', { class: 'danger', disabled: true, onclick: async () => {
     if (!(await confirmBox(T('shredConfirm'), picked))) return;
-    const r = await call('shred:run', picked); toast(T('shredded') + ': ' + r.n); picked = []; out.replaceChildren(); go2.disabled = true;
+    const r = await runJob(T('shredTitle'), () => call('shred:run', picked)); if (!r) return; toast(T('shredded') + ': ' + r.n); picked = []; out.replaceChildren(); go2.disabled = true;
   } }, T('shredTitle'));
   m.append(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { picked = await call('shred:pick'); out.replaceChildren(...picked.map((p) => h('div', { class: 'item' }, p))); go2.disabled = !picked.length; } }, T('pickFiles')), go2), out);
   wipeSection(m);
@@ -193,7 +193,7 @@ async function optimize(m) {
         } }, T('applySel')),
         h('button', { class: 'sec', onclick: async () => { const r = await call('opt:undoLast'); toast(r.none ? T('none') : 'OK'); state.dash = null; go('optimize'); } }, T('undoLast'))),
       h('div', { class: 'list', style: 'margin-top:20px' }, ['trim', 'dns'].map((a) => {
-        const b = h('button', { class: 'sec', onclick: async () => { b.disabled = true; const r = await call('opt:action', a); toast(r.msg || (r.ok ? 'OK' : 'Failed'), 7000); b.disabled = false; } }, T('run'));
+        const b = h('button', { class: 'sec', onclick: async () => { b.disabled = true; const r = await runJob(T('a_' + a), () => call('opt:action', a)); if (r) toast(r.msg || (r.ok ? 'OK' : 'Failed'), 9000); b.disabled = false; } }, T('run'));
         return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, T('a_' + a))), b);
       })));
   }

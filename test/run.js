@@ -25,6 +25,7 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
   assert.strictEqual(by.browser_cache.count, 1);
   assert.strictEqual(by.old_installers.count, 1, 'only >=90d exe');
   assert.strictEqual(by.duplicates.count, 1, 'one duplicate');
+  { const dt = cleaner.buildTargets(E).find((x) => x.id === 'duplicates'); const dr = await cleaner.scanDuplicates(dt); assert.strictEqual(dr.groups.length, 1, 'one group'); assert.strictEqual(dr.groups[0].length, 2, 'two identical copies'); assert.ok(dr.groups[0].every((f) => f.size === 1.5 * 1048576)); assert.ok(!dr.groups[0].some((f) => f.path.endsWith('b.bin')), 'same size, different content is never grouped'); }
   assert.ok(store.get('duplicates')[0].path.endsWith('a-copy.bin'), 'older copy is the one removed');
   assert.strictEqual(by.recycle.safety, 'review');
 
@@ -62,10 +63,13 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
   assert.ok(reg.keyAllowed('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'));
   assert.ok(reg.keyAllowed('HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{abc}'));
   for (const bad of ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\x', 'HKCR\\CLSID\\{1}', 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\', 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\..\\..\\..\\SYSTEM', 'HKLM\\Software\\Classes\\.exe']) assert.ok(!reg.keyAllowed(bad), 'blocked: ' + bad);
+  assert.strictEqual('C:\\x\\a.exe.FriendlyAppName'.replace(/\.(FriendlyAppName|ApplicationCompany)$/i, ''), 'C:\\x\\a.exe');
+  assert.ok(reg.keyAllowed('HKCU\\Software\\Classes\\Applications\\foo.exe') && !reg.keyAllowed('HKCU\\Software\\Classes\\Applications\\') && !reg.keyAllowed('HKCU\\Software\\Classes\\.txt'));
+  assert.ok(reg.keyAllowed('HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\Folders') && !reg.keyAllowed('HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData'));
   assert.ok(!reg.missing('C:\\nothing.exe'), 'on a PC without that drive, never "missing"');
   // services and tasks classification
   assert.strictEqual(tl.classify('DiagTrack'), 'safe'); assert.strictEqual(tl.classify('SysMain'), 'careful');
-  for (const n of ['RpcSs', 'WinDefend', 'Dhcp', 'EventLog', 'BrokerInfrastructure', 'CDPUserSvc_1a2b3']) assert.strictEqual(tl.classify(n), 'protected', n);
+  for (const n of ['wuauserv', 'BITS', 'Themes', 'RpcSs', 'WinDefend', 'Dhcp', 'EventLog', 'BrokerInfrastructure', 'CDPUserSvc_1a2b3']) assert.strictEqual(tl.classify(n), 'protected', n);
   assert.strictEqual(tl.taskClass('\\Microsoft\\Windows\\Application Experience\\', 'ProgramDataUpdater'), 'safe');
   assert.strictEqual(tl.taskClass('\\Microsoft\\Windows\\Defrag\\', 'ScheduledDefrag'), 'protected');
   assert.strictEqual(tl.taskClass('\\', 'GoogleUpdateTaskMachineUA'), 'careful');
@@ -77,5 +81,9 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
   assert.ok(!(await tl.dnsSet(root, 'evil')).ok); assert.ok(!(await tl.wingetUpgrade('a b; c')).ok); assert.ok(!(await tl.ctxSet(root, 'x', true)).ok);
   const dm = await tl.diskMap(root.replace(/^\//, 'C:\\')); assert.ok(dm.error, 'non-Windows path rejected');
   // disk map on a real folder (posix path accepted only with a drive letter, so test dirSize through a temp tree is skipped)
+  // every suggested/careful service has a reason text in both languages
+  { global.window = {}; require('../renderer/i18n.js'); const I = window.I18N; const src = fs.readFileSync(path.join(__dirname, '../lib/tools.js'), 'utf8'); const sets = [...src.matchAll(/const (?:SAFE|CAREFUL) = new Set\(\[([^\]]*)\]\)/g)]; assert.strictEqual(sets.length, 2); for (const s of sets) for (const m of s[1].matchAll(/'([^']+)'/g)) { assert.ok(I.en['sv_' + m[1]] && I.ar['sv_' + m[1]], 'reason text for ' + m[1]); assert.ok(tl.hasReason(m[1])); } }
+  // streaming helper reports lines
+  { const w = require('../lib/win'); const lines = []; const r = await w.stream(process.execPath, ['-e', "console.log('a');console.log('b 50%')"], (l) => lines.push(l), { force: true }); assert.ok(r.ok && lines.join('|') === 'a|b 50%'); }
   console.log('ALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
