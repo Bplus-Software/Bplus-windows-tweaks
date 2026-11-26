@@ -1,0 +1,297 @@
+'use strict';
+const $ = (s) => document.querySelector(s);
+const state = { page: 'dashboard', lang: 'en', boot: null, sys: null, scan: null, sel: {}, opt: null, preset: 'custom', optSel: {} };
+const T = (k) => (I18N[state.lang][k] != null ? I18N[state.lang][k] : (I18N.en[k] != null ? I18N.en[k] : k));
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+function fmt(b) { if (b >= 1073741824) return (b / 1073741824).toFixed(1) + ' GB'; if (b >= 1048576) return Math.round(b / 1048576) + ' MB'; if (b >= 1024) return Math.round(b / 1024) + ' KB'; return b + ' B'; }
+function toast(msg, ms = 4500) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), ms); }
+function confirmBox(text, extra = []) {
+  return new Promise((res) => {
+    $('#modalBody').replaceChildren(h('p', {}, text), ...extra.map((x) => h('p', { class: 'muted' }, x)));
+    $('#modalBtns').replaceChildren(h('button', { class: 'sec', onclick: () => { $('#modal').hidden = true; res(false); } }, T('cancel')), h('button', { onclick: () => { $('#modal').hidden = true; res(true); } }, T('yes')));
+    $('#modal').hidden = false;
+  });
+}
+const call = (ch, ...a) => window.api.invoke(ch, ...a);
+const pages = ['dashboard', 'clean', 'optimize', 'startup', 'apps', 'disk', 'privacy', 'restore', 'settings'];
+
+function applyLang() {
+  const s = state.boot.settings;
+  state.lang = s.lang === 'auto' ? (/^ar/i.test(state.boot.locale) ? 'ar' : 'en') : s.lang;
+  document.documentElement.lang = state.lang; document.documentElement.dir = I18N[state.lang].dir;
+  document.body.classList.toggle('light', s.theme === 'light');
+}
+function renderNav() {
+  $('#nav').replaceChildren(...pages.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, T(p))));
+  const tag = $('#adminTag');
+  if (state.sys) tag.replaceChildren(state.sys.admin ? T('admin') : h('span', {}, T('notAdmin'), h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))));
+}
+function go(p) { state.page = p; renderNav(); renderPage(); }
+function renderPage() {
+  const m = $('#main'); m.replaceChildren();
+  if (!state.boot.isWin) m.append(h('div', { class: 'banner' }, T('notWindows')));
+  ({ dashboard, clean: cleanPage, optimize, startup, apps, disk, privacy, restore, settings }[state.page])(m);
+}
+
+// ---------- Dashboard ----------
+async function dashboard(m) {
+  m.append(h('h1', {}, T('dashboard')));
+  const box = h('div', {}); m.append(box);
+  const row = h('div', { class: 'row' }, h('button', { id: 'anBtn', onclick: runScore }, T('analyze')));
+  async function runScore() {
+    $('#anBtn').disabled = true; $('#anBtn').textContent = T('analyzing');
+    const r = await call('score');
+    state.sys = r.sys; renderNav();
+    if (r.error) { toast(r.error); return; }
+    state.scan = r.items; state.dash = r; draw();
+    $('#anBtn') && ($('#anBtn').disabled = false, $('#anBtn').textContent = T('analyze'));
+  }
+  function draw() {
+    const r = state.dash;
+    const col = r.score >= 85 ? 'ok' : r.score >= 60 ? 'wr' : 'bd';
+    const du = r.sys.disk.total ? (1 - r.sys.disk.free / r.sys.disk.total) : 0, mu = r.sys.mem.used / r.sys.mem.total;
+    const safe = r.items.filter((i) => i.safety === 'safe').reduce((a, i) => a + i.size, 0), rev = r.items.filter((i) => i.safety === 'review').reduce((a, i) => a + i.size, 0);
+    const bar = (v) => h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(v * 100) + '%' }));
+    box.replaceChildren(
+      h('div', { class: 'cards' },
+        h('div', { class: 'card' }, h('h3', {}, T('healthScore')), h('div', { class: 'big ' + col }, r.score)),
+        h('div', { class: 'card' }, h('h3', {}, T('diskC')), h('div', { class: 'muted' }, fmt(r.sys.disk.total - r.sys.disk.free) + ' ' + T('of') + ' ' + fmt(r.sys.disk.total)), bar(du)),
+        h('div', { class: 'card' }, h('h3', {}, T('memory')), h('div', { class: 'muted' }, fmt(r.sys.mem.used) + ' ' + T('of') + ' ' + fmt(r.sys.mem.total)), bar(mu)),
+        h('div', { class: 'card' }, h('h3', {}, T('startupApps')), h('div', { class: 'big', style: 'font-size:34px' }, r.startupEnabled), h('div', { class: 'muted' }, T('enabled')))),
+      h('div', { class: 'cards', style: 'grid-template-columns:1fr 1fr' },
+        h('div', { class: 'card' }, h('h3', {}, T('scanSummary')),
+          h('div', { class: 'factor' }, h('span', { class: 'ok' }, '● ' + T('safeRemove')), h('b', {}, fmt(safe))),
+          h('div', { class: 'factor' }, h('span', { class: 'wr' }, '● ' + T('reviewFirst')), h('b', {}, fmt(rev))),
+          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: () => go('clean') }, T('goClean')))),
+        h('div', { class: 'card' }, h('h3', {}, T('whyScore')),
+          r.factors.length ? r.factors.map((f) => h('div', { class: 'factor' }, h('span', {}, T('f_' + f.key) + ' (' + f.detail + ')'), h('b', { class: 'bd' }, '-' + f.points))) : h('div', { class: 'ok' }, T('nothingWrong')),
+          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', onclick: () => go('optimize') }, T('goOptimize'))))));
+  }
+  m.append(row);
+  if (state.dash) draw(); else runScore();
+}
+
+// ---------- Clean / Privacy (shared list) ----------
+function cleanList(groups, container, state2) {
+  const items = state2.items || [];
+  const sel = state2.sel;
+  const sum = () => items.filter((i) => sel[i.id]).reduce((a, i) => a + i.size, 0);
+  const label = h('b', {});
+  const upd = () => { label.textContent = T('selected') + ': ' + fmt(sum()); btn.disabled = !items.some((i) => sel[i.id]); };
+  const btn = h('button', { onclick: async () => {
+    const ids = items.filter((i) => sel[i.id]).map((i) => i.id);
+    const notes = [];
+    if (ids.some((id) => items.find((i) => i.id === id).safety === 'review' && id !== 'recycle')) notes.push(T('trashNote'));
+    if (ids.includes('recycle')) notes.push(T('recycleNote'));
+    if (!(await confirmBox(T('confirmClean') + ' (' + fmt(sum()) + ')', notes))) return;
+    btn.disabled = true; btn.textContent = T('analyzing');
+    const r = await call('clean:run', ids);
+    if (r.error) toast(r.error); else toast(T('cleanedDone') + ': ' + T('freed') + ' ' + fmt(r.freed) + ', ' + r.deleted + ' ' + T('files') + ', ' + r.skipped + ' ' + T('skipped'), 9000);
+    state2.items = null; await rescan();
+  } }, T('cleanSelected'));
+  async function rescan() {
+    container.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
+    const r = await call('clean:scan', groups);
+    if (r.error) { container.replaceChildren(h('p', { class: 'bd' }, r.error)); return; }
+    state2.items = r; for (const i of r) if (sel[i.id] == null) sel[i.id] = i.safety === 'safe' && i.size + i.count > 0;
+    draw();
+  }
+  function draw() {
+    const its = state2.items;
+    container.replaceChildren(
+      h('div', { class: 'list' }, its.map((i) => {
+        const cb = h('input', { type: 'checkbox', checked: !!sel[i.id], onchange: (e) => { sel[i.id] = e.target.checked; upd(); } });
+        const sample = i.sample && i.sample.length ? h('details', {}, h('summary', {}, T('previewList') + ' (' + i.sample.length + (i.count > i.sample.length ? '+' : '') + ')'), i.sample.map((f) => h('div', {}, f.path + '  (' + fmt(f.size) + ')'))) : null;
+        return h('div', { class: 'item' }, cb,
+          h('div', { class: 't' }, h('b', {}, T('c_' + i.id)), h('span', {}, T('c_' + i.id + '_w')), sample),
+          i.admin && !(state.sys && state.sys.admin) ? h('span', { class: 'tag admin' }, T('needsAdmin')) : null,
+          h('span', { class: 'tag ' + i.safety }, T(i.safety)),
+          h('span', { class: 'sz' }, i.id === 'recycle' || i.size ? fmt(i.size) : (i.count ? i.count + '' : '0 B')));
+      })),
+      h('div', { class: 'row' }, btn, label));
+    upd();
+  }
+  if (state2.items) draw(); else rescan();
+  return rescan;
+}
+const cleanState = { sel: {}, items: null }, privState = { sel: {}, items: null };
+function cleanPage(m) {
+  m.append(h('h1', {}, T('cleanTitle')), h('p', { class: 'sub' }, T('cleanSub')));
+  const c = h('div', {}); m.append(c);
+  const re = cleanList(['clean'], c, cleanState);
+  m.append(h('p', { class: 'ok', style: 'font-size:13px' }, T('neverTouch')), h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => { cleanState.items = null; re(); } }, T('scan'))));
+}
+function privacy(m) {
+  m.append(h('h1', {}, T('privTitle')), h('p', { class: 'sub' }, T('privSub')));
+  const c = h('div', {}); m.append(c);
+  cleanList(['privacy'], c, privState);
+  m.append(h('h1', { style: 'margin-top:26px;font-size:18px' }, T('shredTitle')), h('p', { class: 'sub' }, T('shredSub')));
+  const out = h('div', { class: 'list' });
+  let picked = [];
+  const go2 = h('button', { class: 'danger', disabled: true, onclick: async () => {
+    if (!(await confirmBox(T('shredConfirm'), picked))) return;
+    const r = await call('shred:run', picked); toast(T('shredded') + ': ' + r.n); picked = []; out.replaceChildren(); go2.disabled = true;
+  } }, T('shredTitle'));
+  m.append(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { picked = await call('shred:pick'); out.replaceChildren(...picked.map((p) => h('div', { class: 'item' }, p))); go2.disabled = !picked.length; } }, T('pickFiles')), go2), out);
+}
+
+// ---------- Optimize ----------
+async function optimize(m) {
+  m.append(h('h1', {}, T('optTitle')), h('p', { class: 'sub' }, T('optNote')));
+  const list = await call('opt:list');
+  if (list.error) { m.append(h('p', { class: 'bd' }, list.error)); return; }
+  state.opt = list;
+  const presetKeys = ['balanced', 'gaming', 'battery', 'custom'];
+  const body = h('div', {});
+  const pills = h('div', { class: 'pills' });
+  function pick(p) {
+    state.preset = p;
+    if (p !== 'custom') for (const t of list) state.optSel[t.id] = !!t.presets[p] && !t.applied && !(t.ssdOnly && state.sys && state.sys.ssd === false);
+    if (p === 'battery') state.optSel.power_balanced_battery = true;
+    draw();
+  }
+  if (!Object.keys(state.optSel).length) for (const t of list) state.optSel[t.id] = false;
+  function draw() {
+    pills.replaceChildren(...presetKeys.map((p) => h('span', { class: 'pill' + (state.preset === p ? ' on' : ''), onclick: () => pick(p) }, T('p_' + p))));
+    const shown = list.filter((t) => t.id !== 'power_balanced_battery' || state.preset === 'battery');
+    body.replaceChildren(
+      h('div', { class: 'list' }, shown.map((t) => {
+        const cb = h('input', { type: 'checkbox', checked: !!state.optSel[t.id] || t.applied, disabled: t.applied, onchange: (e) => { state.optSel[t.id] = e.target.checked; state.preset = 'custom'; } });
+        return h('div', { class: 'item' }, h('label', { class: 'sw' }, cb, h('s')),
+          h('div', { class: 't' }, h('b', {}, T('t_' + t.id)), h('span', { style: 'white-space:normal' }, T('t_' + t.id + '_i'))),
+          t.ssdOnly ? h('span', { class: 'tag admin' }, T('ssdOnly')) : null,
+          t.admin && !(state.sys && state.sys.admin) ? h('span', { class: 'tag admin' }, T('needsAdmin')) : null,
+          t.applied ? h('span', { class: 'tag safe' }, T('applied')) : null);
+      })),
+      h('div', { class: 'row' },
+        h('button', { onclick: async () => {
+          const ids = list.filter((t) => state.optSel[t.id] && !t.applied).map((t) => t.id); if (!ids.length) return;
+          if (!(await confirmBox(T('applySel') + ' (' + ids.length + ')?'))) return;
+          const r = await call('opt:apply', ids);
+          const bad = (r || []).filter((x) => !x.ok).length; toast(bad ? bad + ' failed (admin needed or not supported on this PC)' : 'OK');
+          state.optSel = {}; state.dash = null; go('optimize');
+        } }, T('applySel')),
+        h('button', { class: 'sec', onclick: async () => { const r = await call('opt:undoLast'); toast(r.none ? T('none') : 'OK'); state.dash = null; go('optimize'); } }, T('undoLast'))),
+      h('div', { class: 'list', style: 'margin-top:20px' }, ['trim', 'dns'].map((a) => {
+        const b = h('button', { class: 'sec', onclick: async () => { b.disabled = true; const r = await call('opt:action', a); toast(r.msg || (r.ok ? 'OK' : 'Failed'), 7000); b.disabled = false; } }, T('run'));
+        return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, T('a_' + a))), b);
+      })));
+  }
+  m.append(h('div', { class: 'row' }, h('span', { class: 'muted' }, T('presets') + ':'), pills), body);
+  draw();
+}
+
+// ---------- Startup ----------
+async function startup(m) {
+  m.append(h('h1', {}, T('startupTitle')), h('p', { class: 'sub' }, T('startupSub')));
+  const l = await call('startup:list');
+  if (l.error || !Array.isArray(l)) { m.append(h('p', { class: 'bd' }, l.error || T('none'))); return; }
+  if (!l.length) m.append(h('p', { class: 'muted' }, T('none')));
+  m.append(h('div', { class: 'list' }, l.sort((a, b) => a.name.localeCompare(b.name)).map((e) => {
+    const cb = h('input', { type: 'checkbox', checked: e.enabled, onchange: async (ev) => { const ok = await call('startup:set', e.id, ev.target.checked); if (!ok || ok.error) { toast(T('needsAdmin')); ev.target.checked = !ev.target.checked; } else state.dash = null; } });
+    return h('div', { class: 'item' }, h('label', { class: 'sw' }, cb, h('s')), h('div', { class: 't' }, h('b', {}, e.name), h('span', {}, e.command)), h('span', { class: 'tag admin' }, e.source));
+  })));
+}
+
+// ---------- Apps ----------
+async function apps(m) {
+  m.append(h('h1', {}, T('appsTitle')), h('p', { class: 'sub' }, T('appsSub')));
+  const l = await call('apps:list');
+  const q = h('input', { type: 'text', placeholder: T('search') });
+  const out = h('div', { class: 'list' });
+  function draw() {
+    const f = (Array.isArray(l) ? l : []).filter((a) => a.name.toLowerCase().includes(q.value.toLowerCase()));
+    out.replaceChildren(...f.map((a) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  '))),
+      h('span', { class: 'sz' }, a.sizeKB ? fmt(a.sizeKB * 1024) : ''),
+      h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?')) { await call('apps:uninstall', a.id); state.dash = null; } } }, T('uninstall')))));
+    if (!f.length) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
+  }
+  q.addEventListener('input', draw); m.append(q, out); draw();
+}
+
+// ---------- Big files ----------
+async function disk(m) {
+  m.append(h('h1', {}, T('diskTitle')), h('p', { class: 'sub' }, T('diskSub')));
+  const min = h('input', { type: 'number', value: 100, min: 10, max: 5000, style: 'width:100px' });
+  const out = h('div', { class: 'list' });
+  async function go2() {
+    out.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
+    const l = await call('disk:big', +min.value);
+    if (l.error) { out.replaceChildren(h('p', { class: 'bd' }, l.error)); return; }
+    out.replaceChildren(...(l.length ? l.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
+      h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
+      h('button', { class: 'danger', onclick: async (e) => { if (await confirmBox(T('toBin') + '?', [f.path])) { const ok = await call('disk:trash', f.path); if (ok === true) e.target.closest('.item').remove(); else toast('Failed'); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
+  }
+  m.append(h('div', { class: 'row' }, h('span', { class: 'muted' }, T('minSize')), min, h('button', { onclick: go2 }, T('scan'))), out);
+}
+
+// ---------- Restore ----------
+async function restore(m) {
+  m.append(h('h1', {}, T('restoreTitle')), h('p', { class: 'sub' }, T('restoreSub')));
+  const cnt = await call('opt:undoCount');
+  const rp = h('div', { class: 'list' });
+  m.append(h('div', { class: 'row' },
+    h('button', { onclick: async (e) => { e.target.disabled = true; const r = await call('restore:create'); toast(r.ok ? T('rpDone') : T('rpFail') + (r.msg ? ': ' + r.msg : ''), 9000); e.target.disabled = false; load(); } }, T('createRP')),
+    h('button', { class: 'sec', onclick: () => call('restore:open') }, T('openRP'))),
+    h('div', { class: 'card', style: 'margin:14px 0' }, h('h3', {}, T('undoCount') + ': ' + (typeof cnt === 'number' ? cnt : 0)), h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('undoAll') + '?')) { await call('opt:undoAll'); toast('OK'); go('restore'); } } }, T('undoAll'))),
+    h('h3', {}, T('rpList')), rp);
+  async function load() {
+    const l = await call('restore:list');
+    const arr = Array.isArray(l) ? l : l && !l.error ? [l] : [];
+    rp.replaceChildren(...(arr.length ? arr.map((r) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, r.Description), h('span', {}, String(r.Time || '').replace('T', ' '))))) : [h('p', { class: 'muted' }, T('none'))]));
+  }
+  load();
+  const logs = await call('clean:log');
+  m.append(h('h3', { style: 'margin-top:20px' }, T('lastCleans')), h('div', { class: 'list' }, (Array.isArray(logs) && logs.length ? logs.slice().reverse() : []).map((l) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, new Date(l.t).toLocaleString()), h('span', {}, (l.auto ? 'Auto  |  ' : '') + l.summary.deleted + ' ' + T('files') + ', ' + l.summary.skipped + ' ' + T('skipped'))), h('span', { class: 'sz' }, fmt(l.summary.freed))))));
+  const on = await call('sched:status');
+  m.append(h('h3', { style: 'margin-top:20px' }, T('schedTitle')), h('p', { class: 'sub' }, T('schedSub')), h('div', { class: 'row' },
+    h('button', { onclick: async () => { const ok = await call('sched:set', true); toast(ok === true ? 'OK' : T('needsAdmin')); go('restore'); } }, T('schedOn')),
+    h('button', { class: 'sec', onclick: async () => { await call('sched:set', false); go('restore'); } }, T('schedOff')),
+    h('span', { class: on === true ? 'ok' : 'muted' }, on === true ? T('toggleOn') : T('toggleOff'))));
+}
+
+// ---------- Settings ----------
+async function settings(m) {
+  const s = state.boot.settings;
+  const set = async (patch) => { state.boot.settings = await call('settings:set', patch); applyLang(); renderNav(); renderPage(); };
+  m.append(h('h1', {}, T('setTitle')));
+  const sel = (opts, cur, cb) => { const e = h('select', { onchange: (ev) => cb(ev.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === cur }, t))); return e; };
+  const stat = h('p', { class: 'muted' }); const prog = h('div', { class: 'bar', hidden: true }, h('i', { style: 'width:0' }));
+  const upd = h('div', {});
+  async function check() {
+    stat.textContent = '...'; upd.replaceChildren();
+    const r = await call('update:check');
+    if (r.error) { stat.textContent = T('updateFail') + ': ' + r.error; return; }
+    if (!r.newer) { stat.textContent = T('upToDate') + ' (' + r.current + ')'; return; }
+    stat.textContent = T('newVersion') + ': ' + r.latest.tag + (r.latest.prerelease ? ' (pre-release)' : '');
+    upd.replaceChildren(h('pre', { style: 'white-space:pre-wrap;font:12px inherit;color:var(--mu)' }, (r.latest.notes || '').slice(0, 800)), h('button', { onclick: async (e) => {
+      e.target.disabled = true; prog.hidden = false;
+      const off = window.api.on('update:progress', (p) => { prog.firstChild.style.width = Math.round(p * 100) + '%'; stat.textContent = T('downloading') + ' ' + Math.round(p * 100) + '%'; });
+      const x = await call('update:install'); off(); if (x.error) { stat.textContent = T('updateFail') + ': ' + x.error; e.target.disabled = false; }
+    } }, T('installUpdate')));
+  }
+  m.append(
+    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('div', { class: 'row' }, h('span', {}, T('language')), sel([['auto', T('auto')], ['en', 'English'], ['ar', 'العربية']], s.lang, (v) => set({ lang: v })), h('span', {}, T('theme')), sel([['dark', T('dark')], ['light', T('light')]], s.theme, (v) => set({ theme: v })))),
+    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('updates') + '  |  ' + T('version') + ' ' + state.boot.version),
+      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.autoCheck, onchange: (e) => set({ autoCheck: e.target.checked }) }), T('autoCheck')),
+      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.includePre, onchange: (e) => set({ includePre: e.target.checked }) }), T('includePre')),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: check }, T('checkNow'))), stat, prog, upd),
+    h('div', { class: 'card' }, h('h3', {}, T('about')), h('p', {}, 'B+ Windows Tweaks ' + state.boot.version + '  |  Bplus Software'), h('p', { class: 'muted' }, T('developedBy') + ' Basem Helmy (أبو عمر)  |  basem.sadoun@gmail.com'),
+      h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software/Bplus-windows-tweaks') }, 'GitHub'), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')))));
+}
+
+(async function init() {
+  state.boot = await call('app:boot');
+  applyLang(); renderNav(); renderPage();
+  call('sys:info').then((s) => { if (s && !s.error) { state.sys = s; renderNav(); } });
+  if (state.boot.settings.autoCheck) call('update:check').then((r) => { if (r && r.newer) { const b = h('div', { class: 'banner' }, T('newVersion') + ': ' + r.latest.tag, h('button', { onclick: () => go('settings') }, T('updates'))); $('#main').prepend(b); } });
+})();

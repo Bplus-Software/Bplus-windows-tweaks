@@ -1,0 +1,57 @@
+'use strict';
+const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
+const cleaner = require('../lib/clean'), updater = require('../lib/updater');
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wt-'));
+  const E = { TEMP: path.join(root, 'tmp'), LOCALAPPDATA: path.join(root, 'local'), APPDATA: path.join(root, 'roam'), SystemRoot: path.join(root, 'win'), ProgramData: path.join(root, 'pd'), USERPROFILE: path.join(root, 'home') };
+  for (const d of [E.TEMP, path.join(E.SystemRoot, 'Temp'), path.join(E.USERPROFILE, 'Downloads'), path.join(E.USERPROFILE, 'Documents'), path.join(E.LOCALAPPDATA, 'Google/Chrome/User Data/Default/Cache')]) fs.mkdirSync(d, { recursive: true });
+  const old = (p, size, days) => { fs.writeFileSync(p, Buffer.alloc(size, 1)); const t = new Date(Date.now() - days * 864e5); fs.utimesSync(p, t, t); };
+  old(path.join(E.TEMP, 'old.tmp'), 1000, 5);
+  old(path.join(E.TEMP, 'fresh.tmp'), 1000, 0);
+  fs.mkdirSync(path.join(E.TEMP, 'sub')); old(path.join(E.TEMP, 'sub', 'x.tmp'), 500, 9);
+  old(path.join(E.LOCALAPPDATA, 'Google/Chrome/User Data/Default/Cache/data_0'), 2000, 0);
+  old(path.join(E.USERPROFILE, 'Downloads', 'setup-old.exe'), 3000, 120);
+  old(path.join(E.USERPROFILE, 'Downloads', 'setup-new.exe'), 3000, 3);
+  old(path.join(E.USERPROFILE, 'Downloads', 'notes.txt'), 3000, 400);
+  const big = Buffer.alloc(1.5 * 1048576, 7);
+  fs.writeFileSync(path.join(E.USERPROFILE, 'Downloads', 'a.bin'), big); fs.writeFileSync(path.join(E.USERPROFILE, 'Documents', 'a-copy.bin'), big);
+  const t1 = new Date(Date.now() - 5 * 864e5); fs.utimesSync(path.join(E.USERPROFILE, 'Documents', 'a-copy.bin'), t1, t1);
+  const keepDifferent = Buffer.alloc(1.5 * 1048576, 8); fs.writeFileSync(path.join(E.USERPROFILE, 'Documents', 'b.bin'), keepDifferent);
+
+  const { items, store } = await cleaner.scan(['clean'], () => {}, E);
+  const by = Object.fromEntries(items.map((i) => [i.id, i]));
+  assert.strictEqual(by.user_temp.count, 2, 'old temp files only (fresh skipped)');
+  assert.strictEqual(by.user_temp.size, 1500);
+  assert.strictEqual(by.browser_cache.count, 1);
+  assert.strictEqual(by.old_installers.count, 1, 'only >=90d exe');
+  assert.strictEqual(by.duplicates.count, 1, 'one duplicate');
+  assert.ok(store.get('duplicates')[0].path.endsWith('a-copy.bin'), 'older copy is the one removed');
+  assert.strictEqual(by.recycle.safety, 'review');
+
+  // clean safe items; trash is injected
+  const trashed = [];
+  const r = await cleaner.clean(['user_temp', 'browser_cache', 'old_installers', 'duplicates'], store, { E, trash: async (p) => { trashed.push(p); fs.unlinkSync(p); } });
+  assert.ok(!fs.existsSync(path.join(E.TEMP, 'old.tmp')));
+  assert.ok(fs.existsSync(path.join(E.TEMP, 'fresh.tmp')), 'fresh file kept');
+  assert.ok(!fs.existsSync(path.join(E.TEMP, 'sub')), 'empty subfolder pruned');
+  assert.ok(fs.existsSync(E.TEMP), 'root kept');
+  assert.ok(fs.existsSync(path.join(E.USERPROFILE, 'Downloads', 'setup-new.exe')) && fs.existsSync(path.join(E.USERPROFILE, 'Downloads', 'notes.txt')), 'recent exe and txt untouched');
+  assert.strictEqual(trashed.length, 2);
+  assert.strictEqual(r.skipped, 0);
+
+  // guard: path outside allowed roots is never deleted
+  const outside = path.join(root, 'precious.txt'); fs.writeFileSync(outside, 'x');
+  const rr = await cleaner.clean(['user_temp'], new Map([['user_temp', [{ path: outside, size: 1 }]]]), { E });
+  assert.ok(fs.existsSync(outside) && rr.skipped === 1, 'guard blocks outside path');
+  // shred
+  const sf = path.join(root, 's.bin'); fs.writeFileSync(sf, Buffer.alloc(3000000, 1)); await cleaner.shred(sf); assert.ok(!fs.existsSync(sf));
+
+  // updater
+  assert.strictEqual(updater.cmp('0.2.0', '0.1.9'), 1); assert.strictEqual(updater.cmp('0.1.0-beta.1', '0.1.0'), -1); assert.strictEqual(updater.cmp('v1.0.0', '1.0.0'), 0);
+  const fake = async () => ({ ok: true, json: async () => ([
+    { tag_name: 'v0.1.0', prerelease: true, draft: false, assets: [{ name: 'Bplus-Windows-Tweaks-0.1.0-Setup.exe', browser_download_url: 'u1', size: 5 }], body: 'x' },
+    { tag_name: 'v0.2.0', prerelease: true, draft: false, assets: [{ name: 'Bplus-Windows-Tweaks-0.2.0-Setup.exe', browser_download_url: 'u2', size: 5 }, { name: 'Setup.exe.blockmap', browser_download_url: 'b' }], body: 'SHA-256: ' + 'a'.repeat(64) }]) });
+  let u = await updater.latest('0.1.0', true, fake); assert.ok(u.newer && u.latest.tag === 'v0.2.0' && u.latest.sha256 === 'a'.repeat(64));
+  u = await updater.latest('0.1.0', false, fake); assert.ok(!u.latest, 'pre-releases hidden when option off');
+  console.log('ALL TESTS PASSED');
+})().catch((e) => { console.error('FAIL', e); process.exit(1); });
