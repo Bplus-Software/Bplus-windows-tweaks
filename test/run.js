@@ -53,5 +53,29 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
     { tag_name: 'v0.2.0', prerelease: true, draft: false, assets: [{ name: 'Bplus-Windows-Tweaks-0.2.0-Setup.exe', browser_download_url: 'u2', size: 5 }, { name: 'Setup.exe.blockmap', browser_download_url: 'b' }], body: 'SHA-256: ' + 'a'.repeat(64) }]) });
   let u = await updater.latest('0.1.0', true, fake); assert.ok(u.newer && u.latest.tag === 'v0.2.0' && u.latest.sha256 === 'a'.repeat(64));
   u = await updater.latest('0.1.0', false, fake); assert.ok(!u.latest, 'pre-releases hidden when option off');
+  // registry cleaner rules
+  const reg = require('../lib/registry'), tl = require('../lib/tools');
+  assert.strictEqual(reg.exeOf('"C:\\Program Files\\X\\x.exe" --arg'), 'C:\\Program Files\\X\\x.exe');
+  assert.strictEqual(reg.exeOf('C:\\Tools\\a.exe /silent'), 'C:\\Tools\\a.exe');
+  assert.strictEqual(reg.exeOf('rundll32.exe foo.dll,Bar'), null, 'relative commands are never judged');
+  assert.strictEqual(reg.exeOf('%ProgramFiles%\\x.exe'), null, 'unexpanded env is never judged');
+  assert.ok(reg.keyAllowed('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'));
+  assert.ok(reg.keyAllowed('HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{abc}'));
+  for (const bad of ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\x', 'HKCR\\CLSID\\{1}', 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\', 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\..\\..\\..\\SYSTEM', 'HKLM\\Software\\Classes\\.exe']) assert.ok(!reg.keyAllowed(bad), 'blocked: ' + bad);
+  assert.ok(!reg.missing('C:\\nothing.exe'), 'on a PC without that drive, never "missing"');
+  // services and tasks classification
+  assert.strictEqual(tl.classify('DiagTrack'), 'safe'); assert.strictEqual(tl.classify('SysMain'), 'careful');
+  for (const n of ['RpcSs', 'WinDefend', 'Dhcp', 'EventLog', 'BrokerInfrastructure', 'CDPUserSvc_1a2b3']) assert.strictEqual(tl.classify(n), 'protected', n);
+  assert.strictEqual(tl.taskClass('\\Microsoft\\Windows\\Application Experience\\', 'ProgramDataUpdater'), 'safe');
+  assert.strictEqual(tl.taskClass('\\Microsoft\\Windows\\Defrag\\', 'ScheduledDefrag'), 'protected');
+  assert.strictEqual(tl.taskClass('\\', 'GoogleUpdateTaskMachineUA'), 'careful');
+  const wg = 'Name           Id             Version  Available Source\r\n--------------------------------------------------------\r\nVLC media      VideoLAN.VLC   3.0.18   3.0.20    winget\r\nGit            Git.Git        2.40.0   2.43.0    winget\r\n2 upgrades available.\r\n';
+  const pw = tl.parseWinget(wg); assert.strictEqual(pw.length, 2); assert.strictEqual(pw[0].id, 'VideoLAN.VLC'); assert.strictEqual(pw[1].available, '2.43.0');
+  assert.deepStrictEqual(tl.parseWinget('garbage'), []);
+  assert.ok(!(await tl.serviceSet(root, 'RpcSs', 'disabled')).ok, 'protected service refused');
+  assert.ok(!(await tl.serviceSet(root, 'x; calc', 'disabled')).ok, 'bad name refused');
+  assert.ok(!(await tl.dnsSet(root, 'evil')).ok); assert.ok(!(await tl.wingetUpgrade('a b; c')).ok); assert.ok(!(await tl.ctxSet(root, 'x', true)).ok);
+  const dm = await tl.diskMap(root.replace(/^\//, 'C:\\')); assert.ok(dm.error, 'non-Windows path rejected');
+  // disk map on a real folder (posix path accepted only with a drive letter, so test dirSize through a temp tree is skipped)
   console.log('ALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

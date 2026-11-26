@@ -10,6 +10,8 @@ const startup = require('./lib/startup');
 const apps = require('./lib/apps');
 const system = require('./lib/system');
 const updater = require('./lib/updater');
+const registry = require('./lib/registry');
+const tools = require('./lib/tools');
 
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
@@ -25,6 +27,7 @@ let lastBig = [];
 let lastRelease = null;
 const send = (ch, d) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(ch, d); };
 
+app.setAppUserModelId('com.bplussoftware.windowstweaks');
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
 
@@ -38,7 +41,7 @@ async function autoClean() {
 function createWindow() {
   mainWin = new BrowserWindow({
     width: 1120, height: 720, minWidth: 900, minHeight: 600, backgroundColor: '#181a1f', title: 'B+ Windows Tweaks',
-    icon: path.join(__dirname, 'build', 'icon.png'), autoHideMenuBar: true,
+    icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   mainWin.setMenu(null);
@@ -65,9 +68,9 @@ h('sys:relaunchAdmin', async () => {
   return r.ok;
 });
 
-h('clean:scan', async (groups) => {
+h('clean:scan', async (groups, only) => {
   const g = Array.isArray(groups) && groups.every((x) => ['clean', 'privacy'].includes(x)) ? groups : ['clean'];
-  const { items, store } = await cleaner.scan(g, (p) => send('clean:progress', p));
+  const { items, store } = await cleaner.scan(g, (p) => send('clean:progress', p), process.env, { skip: only ? [] : ['duplicates'], only: only || undefined });
   for (const [k, v] of store) lastScan.set(k, v);
   return items;
 });
@@ -111,7 +114,7 @@ h('sched:status', () => system.scheduleStatus());
 h('sched:set', (on) => system.scheduleSet(!!on, process.execPath));
 
 h('score', async () => {
-  const [sys, items, st, tw] = await Promise.all([system.info(), cleaner.scan(['clean']), startup.list(), optimize.list()]);
+  const [sys, items, st, tw] = await Promise.all([system.info(), cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates'] }), startup.list(), optimize.list()]);
   for (const [k, v] of items.store) lastScan.set(k, v);
   return { sys, items: items.items, startupEnabled: st.filter((s) => s.enabled).length, tweaks: tw, ...system.score({ sys, scan: items.items, startupEnabled: st.filter((s) => s.enabled).length, tweaks: tw }) };
 });
@@ -125,9 +128,48 @@ h('update:check', async () => {
 h('update:install', async () => {
   if (!lastRelease) return { error: 'no release' };
   const file = await updater.download(lastRelease, path.join(app.getPath('temp'), 'bplus-wt-update'), (p) => send('update:progress', p));
-  updater.install(file);
+  const started = await updater.install(file);
+  if (!started) return { error: 'The installer could not start (administrator permission was refused). The file is in ' + path.dirname(file) };
   setTimeout(() => app.quit(), 1500);
   return { ok: true };
 });
 h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u)) { shell.openExternal(u); return true; } return false; });
 h('open:logs', () => shell.openPath(dataDir()));
+
+// ---- registry cleaner ----
+let lastReg = [];
+h('reg:scan', async () => { lastReg = await registry.scan(); return lastReg; });
+h('reg:clean', async (ids) => {
+  const sel = lastReg.filter((x) => (ids || []).includes(x.id));
+  if (!sel.length) return { done: 0, failed: 0 };
+  const rp = await system.createRestorePoint();
+  const r = await registry.clean(sel, dataDir());
+  lastReg = lastReg.filter((x) => !(ids || []).includes(x.id));
+  logLine({ t: Date.now(), registry: { removed: r.done, failed: r.failed, restorePoint: !!(rp && rp.ok) } });
+  return { ...r, restorePoint: !!(rp && rp.ok) };
+});
+h('reg:backups', () => registry.listBackups(dataDir()));
+h('reg:restore', (id) => registry.restore(String(id), dataDir()));
+
+// ---- tools ----
+h('svc:list', () => tools.servicesList());
+h('svc:set', (n, mode) => tools.serviceSet(dataDir(), String(n), String(mode)));
+h('task:list', () => tools.tasksList());
+h('task:disable', (p, n) => tools.taskDisable(dataDir(), p, n));
+h('game:apps', async () => ({ apps: await tools.gameApps(), active: tools.gameActive() }));
+h('game:start', (ids, power) => tools.gameStart(dataDir(), (ids || []).map(Number), !!power));
+h('game:stop', () => tools.gameStop());
+h('sw:list', () => tools.wingetList());
+h('sw:upgrade', (id) => tools.wingetUpgrade(String(id)));
+h('ctx:list', () => tools.ctxList());
+h('ctx:set', (c, b) => tools.ctxSet(dataDir(), String(c), !!b));
+h('health:list', () => tools.diskHealth());
+h('net:info', () => tools.netInfo());
+h('net:dns', (p) => tools.dnsSet(dataDir(), String(p)));
+h('net:reset', () => tools.netReset());
+let mapRoots = new Set();
+h('map:scan', async (dir) => { const r = await tools.diskMap(String(dir || 'C:\\')); if (r.items) r.items.forEach((i) => mapRoots.add(i.path)); return r; });
+h('map:reveal', (p) => { if (mapRoots.has(p)) { shell.openPath(p); return true; } return false; });
+h('wipe:start', (l) => tools.wipeStart(String(l), (code) => send('wipe:done', code)));
+h('wipe:stop', () => tools.wipeStop());
+h('wipe:running', () => tools.wipeRunning());

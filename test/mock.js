@@ -12,5 +12,16 @@ window.api={on:()=>()=>{},invoke:async(ch,...a)=>{switch(ch){
  case 'apps:list':return[{id:'a1',name:'Adobe Photoshop 2024',publisher:'Adobe',version:'25.1',installDate:'20241001',sizeKB:4400000},{id:'a2',name:'AutoCAD 2021',publisher:'Autodesk',version:'24.0',installDate:'20230411',sizeKB:3100000}];
  case 'disk:big':return[{path:'C:\\Users\\A\\Videos\\trip.mp4',size:3.2*GB},{path:'C:\\Users\\A\\Downloads\\win11.iso',size:5.1*GB}];
  case 'opt:undoCount':return 2; case 'restore:list':return[{Description:'B+ Windows Tweaks',Time:'2026-11-26T14:00:00'}]; case 'clean:log':return[]; case 'sched:status':return false;
+ case 'reg:scan':return[['run_broken','review','Run','OldTool','C:\\Program Files\\OldTool\\tool.exe'],['run_broken','review','Run','Updater','D:\\Games\\upd.exe'],['uninstall_orphan','review','k','Ghost App 2.1','C:\\Program Files\\Ghost\\unins000.exe'],['shared_dlls','review','k','x','C:\\Windows\\Installer\\old.dll'],['app_paths','safe','k','old.exe','C:\\Old\\old.exe'],['muicache','safe','k','C:\\Temp\\setup.exe','C:\\Temp\\setup.exe']].map(([cat,safety,key,name,detail],i)=>({id:'r'+i,cat,safety,key,name,detail}));
+ case 'reg:backups':return[{id:'x',ts:Date.now(),count:12}];
+ case 'svc:list':return[['DiagTrack','Connected User Experiences and Telemetry','auto','Running','safe'],['XblGameSave','Xbox Live Game Save','demand','Stopped','safe'],['SysMain','SysMain','auto','Running','careful'],['WSearch','Windows Search','auto','Running','careful']].map(([name,display,mode,state,tag])=>({name,display,mode,state,tag}));
+ case 'task:list':return[{path:'\\Microsoft\\Windows\\Application Experience\\',name:'ProgramDataUpdater',state:'Ready',tag:'safe'},{path:'\\',name:'GoogleUpdateTaskMachineUA',state:'Ready',tag:'careful'}];
+ case 'game:apps':return{active:false,apps:[{id:1,name:'chrome',title:'YouTube - Google Chrome',mb:820},{id:2,name:'Discord',title:'Discord',mb:410},{id:3,name:'Spotify',title:'Spotify',mb:260}]};
+ case 'sw:list':return{items:[{name:'VLC media player',id:'VideoLAN.VLC',version:'3.0.18',available:'3.0.20'},{name:'Git',id:'Git.Git',version:'2.40.0',available:'2.43.0'}]};
+ case 'ctx:list':return[{clsid:'{1}',name:'7-Zip (7-Zip)',where:'*',blocked:false},{clsid:'{2}',name:'Open with Code',where:'Directory',blocked:true}];
+ case 'health:list':return[{Name:'Samsung SSD 860',Type:'SSD',Bus:'SATA',Size:250*GB,Health:'Healthy',Op:'OK',Temp:34,Wear:4,Hours:5200,ReadErr:0,WriteErr:0}];
+ case 'net:info':return[{index:4,name:'Wi-Fi',dns:['192.168.1.1']}];
+ case 'map:scan':return{dir:'C:\\',partial:false,filesHere:2*GB,items:[['Windows',22],['Users',18],['Program Files',9],['ProgramData',3]].map(([n,g])=>({name:n,path:'C:\\'+n,size:g*GB}))};
+ case 'wipe:running':return false;
  default:return {};}}};
 setTimeout(()=>{ if(q.get('page')) go(q.get('page')); },200);

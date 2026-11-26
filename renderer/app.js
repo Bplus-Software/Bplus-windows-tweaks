@@ -22,7 +22,9 @@ function confirmBox(text, extra = []) {
   });
 }
 const call = (ch, ...a) => window.api.invoke(ch, ...a);
-const pages = ['dashboard', 'clean', 'optimize', 'startup', 'apps', 'disk', 'privacy', 'restore', 'settings'];
+const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['apps', 'swupdate', 'ctx', 'health', 'network']], ['safetyG', ['restore', 'settings']]];
+const pages = groups.flatMap((g) => g[1]);
+const navName = (p) => T('nav_' + p);
 
 function applyLang() {
   const s = state.boot.settings;
@@ -31,15 +33,15 @@ function applyLang() {
   document.body.classList.toggle('light', s.theme === 'light');
 }
 function renderNav() {
-  $('#nav').replaceChildren(...pages.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, T(p))));
+  $('#navLinks').replaceChildren(...groups.flatMap(([g, ps]) => [h('div', { class: 'grp' }, T('grp_' + g)), ...ps.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, navName(p)))]));
   const tag = $('#adminTag');
-  if (state.sys) tag.replaceChildren(state.sys.admin ? T('admin') : h('span', {}, T('notAdmin'), h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))));
+  if (state.sys) tag.replaceChildren(...(state.sys.admin ? [h('span', { class: 'ok' }, '● ' + T('admin'))] : [h('span', {}, T('notAdmin')), h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))]));
 }
 function go(p) { state.page = p; renderNav(); renderPage(); }
 function renderPage() {
   const m = $('#main'); m.replaceChildren();
   if (!state.boot.isWin) m.append(h('div', { class: 'banner' }, T('notWindows')));
-  ({ dashboard, clean: cleanPage, optimize, startup, apps, disk, privacy, restore, settings }[state.page])(m);
+  ({ dashboard, clean: cleanPage, optimize, startup, apps, disk, privacy, restore, settings, registry: registryPage, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: healthPage, network: networkPage, diskmap: diskmapPage }[state.page])(m);
 }
 
 // ---------- Dashboard ----------
@@ -128,7 +130,8 @@ function cleanPage(m) {
   m.append(h('h1', {}, T('cleanTitle')), h('p', { class: 'sub' }, T('cleanSub')));
   const c = h('div', {}); m.append(c);
   const re = cleanList(['clean'], c, cleanState);
-  m.append(h('p', { class: 'ok', style: 'font-size:13px' }, T('neverTouch')), h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => { cleanState.items = null; re(); } }, T('scan'))));
+  const dupBtn = h('button', { class: 'sec', onclick: () => go('duplicates') }, T('findDupes'));
+  m.append(h('p', { class: 'ok', style: 'font-size:13px' }, T('neverTouch')), h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => { cleanState.items = null; re(); } }, T('scan')), dupBtn));
 }
 function privacy(m) {
   m.append(h('h1', {}, T('privTitle')), h('p', { class: 'sub' }, T('privSub')));
@@ -142,6 +145,7 @@ function privacy(m) {
     const r = await call('shred:run', picked); toast(T('shredded') + ': ' + r.n); picked = []; out.replaceChildren(); go2.disabled = true;
   } }, T('shredTitle'));
   m.append(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { picked = await call('shred:pick'); out.replaceChildren(...picked.map((p) => h('div', { class: 'item' }, p))); go2.disabled = !picked.length; } }, T('pickFiles')), go2), out);
+  wipeSection(m);
 }
 
 // ---------- Optimize ----------

@@ -1,20 +1,55 @@
 {
   "name": "bplus-windows-tweaks",
   "productName": "B+ Windows Tweaks",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Analysis-based Windows cleaner and optimizer",
   "main": "main.js",
   "author": "Bplus Software",
   "license": "UNLICENSED",
-  "scripts": { "test": "node test/run.js", "dist": "electron-builder --win nsis --x64 --publish never" },
-  "devDependencies": { "electron": "33.4.11", "electron-builder": "25.1.8" },
+  "scripts": {
+    "test": "node test/run.js",
+    "dist": "electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "25.1.8",
+    "resedit": "^2.0.3"
+  },
   "build": {
     "appId": "com.bplussoftware.windowstweaks",
     "productName": "B+ Windows Tweaks",
     "artifactName": "Bplus-Windows-Tweaks-${version}-Setup.${ext}",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "lib/**", "renderer/**", "build/icon.png", "package.json"],
-    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico", "signAndEditExecutable": false },
-    "nsis": { "oneClick": true, "perMachine": true, "runAfterFinish": true, "deleteAppDataOnUninstall": false, "include": "build/installer.nsh", "shortcutName": "B+ Windows Tweaks" }
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**",
+      "renderer/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "shortcutName": "B+ Windows Tweaks"
+    }
   }
 }
