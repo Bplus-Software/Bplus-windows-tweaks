@@ -77,24 +77,28 @@ async function dashboard(m) {
     const du = r.sys.disk.total ? (1 - r.sys.disk.free / r.sys.disk.total) : 0, mu = r.sys.mem.used / r.sys.mem.total;
     const safe = r.items.filter((i) => i.safety === 'safe').reduce((a, i) => a + i.size, 0), rev = r.items.filter((i) => i.safety === 'review').reduce((a, i) => a + i.size, 0);
     const bar = (v) => h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(v * 100) + '%' }));
-    box.replaceChildren(
-      h('div', { class: 'cards' },
-        h('div', { class: 'card' }, h('h3', {}, T('healthScore')), gauge(r.score, col), h('h3', { style: 'margin-top:14px' }, T('recs')), h('div', { id: 'recs' })),
-        h('div', { class: 'card' }, h('h3', {}, T('diskC')), h('div', { class: 'muted' }, fmt(r.sys.disk.total - r.sys.disk.free) + ' ' + T('of') + ' ' + fmt(r.sys.disk.total)), bar(du),
-          h('div', { class: 'factor' }, h('span', {}, T('freeSp')), h('b', {}, fmt(r.sys.disk.free))), h('div', { class: 'factor' }, h('span', {}, T('dType')), h('b', { id: 'dvType' }, '...')), h('div', { class: 'factor' }, h('span', {}, T('dHealth')), h('b', { id: 'dvHealth' }, '...')), h('div', { class: 'factor' }, h('span', {}, T('dRW')), h('b', { id: 'dvRW', style: 'direction:ltr' }, '...'))),
-        h('div', { class: 'card' }, h('h3', {}, T('memory')), h('div', { class: 'muted' }, fmt(r.sys.mem.used) + ' ' + T('of') + ' ' + fmt(r.sys.mem.total)), bar(mu),
-          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', id: 'ramBtn', onclick: freeRam }, T('freeRam')), h('span', { class: 'muted', style: 'font-size:12px' }, T('ramEvery')),
-            h('select', { onchange: async (e) => { state.boot.settings = await call('settings:set', { ramAuto: +e.target.value }); } }, [0, 5, 10, 30, 60].map((v) => h('option', { value: v, selected: (state.boot.settings.ramAuto || 0) === v }, v ? v + ' ' + T('minShort') : T('toggleOff'))))), h('div', { class: 'muted', id: 'ramRes', style: 'font-size:12px;margin-top:6px' }, T('freeRamNote') + ' ' + T('ramAutoNote'))),
-        h('div', { class: 'card' }, h('h3', {}, T('cpuTemp')), h('div', { class: 'big', style: 'font-size:34px', id: 'tempVal' }, '...'), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempNote' }, '')),
-        h('div', { class: 'card' }, h('h3', {}, T('startupApps')), h('div', { class: 'big', style: 'font-size:34px' }, r.startupEnabled), h('div', { class: 'muted' }, T('enabled')))),
-      h('div', { class: 'cards', style: 'grid-template-columns:1fr 1fr' },
-        h('div', { class: 'card' }, h('h3', {}, T('scanSummary')),
-          h('div', { class: 'factor' }, h('span', { class: 'ok' }, '● ' + T('safeRemove')), h('b', {}, fmt(safe))),
-          h('div', { class: 'factor' }, h('span', { class: 'wr' }, '● ' + T('reviewFirst')), h('b', {}, fmt(rev))),
-          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: () => go('clean') }, T('goClean')))),
-        h('div', { class: 'card' }, h('h3', {}, T('whyScore')),
-          r.factors.length ? r.factors.map((f) => h('div', { class: 'factor' }, h('span', {}, T('f_' + f.key) + ' (' + f.detail + ')'), h('b', { class: 'bd' }, '-' + f.points))) : h('div', { class: 'ok' }, T('nothingWrong')),
-          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', onclick: () => go('optimize') }, T('goOptimize'))))));
+    const kv = (k, v, id, extra) => h('div', { class: 'kv' }, h('span', { class: 'muted' }, k), h('b', Object.assign({}, id ? { id } : {}, extra || {}), v));
+    const dm = h('div', { class: 'dgrid' },
+      h('div', { class: 'card hc' }, h('h3', {}, T('healthScore')), gauge(r.score, col), h('div', { class: 'muted c', style: 'font-size:12px' }, T('outOf100'))),
+      h('div', { class: 'card' }, h('h3', {}, T('diskC')), h('div', { class: 'muted' }, fmt(r.sys.disk.total - r.sys.disk.free) + ' ' + T('of') + ' ' + fmt(r.sys.disk.total)), bar(du),
+        h('div', { class: 'kvs' }, kv(T('freeSp'), fmt(r.sys.disk.free)), kv(T('dType'), '...', 'dvType'), kv(T('dHealth'), '...', 'dvHealth'), kv(T('dRW'), '...', 'dvRW', { style: 'direction:ltr' }))),
+      h('div', { class: 'card' }, h('h3', {}, T('memory')), h('div', { class: 'muted' }, fmt(r.sys.mem.used) + ' ' + T('of') + ' ' + fmt(r.sys.mem.total)), bar(mu),
+        h('div', { class: 'kvs' },
+          h('div', { class: 'kv' }, h('button', { class: 'sec', id: 'ramBtn', onclick: freeRam }, T('freeRam')),
+            h('span', { class: 'muted', style: 'font-size:12px;margin-inline-start:auto;white-space:nowrap' }, T('ramEvery')), h('select', { onchange: async (e) => { state.boot.settings = await call('settings:set', { ramAuto: +e.target.value }); } }, [0, 5, 10, 30, 60].map((v) => h('option', { value: v, selected: (state.boot.settings.ramAuto || 0) === v }, v ? v + ' ' + T('minShort') : T('toggleOff'))))),
+          h('div', { class: 'muted', id: 'ramRes', style: 'font-size:12px' }, T('freeRamNote')))),
+      h('div', { class: 'card span2' }, h('h3', {}, T('recs')), h('div', { id: 'recs' })),
+      h('div', { class: 'stack' },
+        h('div', { class: 'card' }, h('h3', {}, T('cpuTemp')), h('div', { class: 'big sm', id: 'tempVal' }, '...'), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempNote' }, '')),
+        h('div', { class: 'card' }, h('h3', {}, T('startupApps')), h('div', { class: 'big sm' }, r.startupEnabled), h('div', { class: 'muted', style: 'font-size:12px' }, T('enabled')))),
+      h('div', { class: 'card span2' }, h('h3', {}, T('whyScore')),
+        r.factors.length ? r.factors.map((f) => h('div', { class: 'factor' }, h('span', {}, T('f_' + f.key) + ' (' + f.detail + ')'), h('b', { class: 'bd' }, '-' + f.points))) : h('div', { class: 'ok' }, T('nothingWrong')),
+        h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'sec', onclick: () => go('optimize') }, T('goOptimize')))),
+      h('div', { class: 'card' }, h('h3', {}, T('scanSummary')),
+        h('div', { class: 'factor' }, h('span', { class: 'ok' }, '\u25cf ' + T('safeRemove')), h('b', {}, fmt(safe))),
+        h('div', { class: 'factor' }, h('span', { class: 'wr' }, '\u25cf ' + T('reviewFirst')), h('b', {}, fmt(rev))),
+        h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { onclick: () => go('clean') }, T('goClean')))));
+    box.replaceChildren(dm);
   }
   m.append(row);
   if (state.dash) draw(); else runScore();
@@ -106,7 +110,7 @@ async function dashboard(m) {
     g('dvType').textContent = /ssd/i.test(d.media) ? 'SSD' : /hdd|unspec/i.test(d.media) ? (/unspec/i.test(d.media) ? T('tempNA') : 'HDD') : (d.media || T('tempNA'));
     g('dvHealth').textContent = d.health ? (/healthy/i.test(d.health) ? T('dOk') : d.health) : T('tempNA');
     g('dvHealth').className = /healthy/i.test(d.health) ? 'ok' : d.health ? 'wr' : '';
-    g('dvRW').textContent = d.read == null ? T('tempNA') : 'R ' + mb(d.read) + ' / W ' + mb(d.write) + ' MB/s' + (d.busy != null ? '  |  ' + d.busy + '%' : '');
+    g('dvRW').textContent = d.read == null ? T('tempNA') : mb(d.read) + ' / ' + mb(d.write) + ' MB/s' + (d.busy != null ? '  |  ' + d.busy + '%' : '');
   }
   function drawRecs() {
     const el = $('#recs'); if (!el) return; const R = [];
@@ -117,7 +121,7 @@ async function dashboard(m) {
     const dk = state.dash.sys.disk; if (dk.total && dk.free / dk.total < 0.15) R.push(['rDisk', fmt(dk.free), 'diskmap', 'rGoDisk']);
     if (state.driveHealth && !/healthy/i.test(state.driveHealth)) R.push(['rHealth', state.driveHealth, 'badsectors', 'rGoHealth']);
     if (state.swCount > 0) R.push(['rUpd', state.swCount, 'swupdate', 'rGoUpd']);
-    el.replaceChildren(...(R.length ? R.slice(0, 4).map(([k, v, pg, bt]) => h('div', { class: 'factor', style: 'flex-direction:column;align-items:flex-start;gap:6px;padding:8px 0' }, h('span', { style: 'font-size:13px' }, T(k).replace('{v}', v)), h('button', { class: 'sec', style: 'padding:4px 12px;font-size:12px', onclick: () => (pg === 'dashboard' ? freeRam() : go(pg)) }, T(bt)))) : [h('div', { class: 'ok' }, T('rNone'))]));
+    el.replaceChildren(...(R.length ? R.slice(0, 4).map(([k, v, pg, bt]) => h('div', { class: 'rec' }, h('span', {}, T(k).replace('{v}', v)), h('button', { class: 'sec', style: 'padding:5px 14px;font-size:12px;flex:none', onclick: () => (pg === 'dashboard' ? freeRam() : go(pg)) }, T(bt)))) : [h('div', { class: 'ok' }, T('rNone'))]));
   }
   drawRecs();
   if (state.swCount === undefined) call('sw:list').then((x) => { state.swCount = x && x.items ? x.items.length : 0; drawRecs(); }).catch(() => {});

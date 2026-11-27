@@ -14,6 +14,7 @@ const L={};window.api={on:(c,f)=>{(L[c]=L[c]||[]).push(f);return()=>{L[c]=L[c].f
  case 'bad:drives':return[{letter:'C:',label:'Windows',size:237*GB,system:true},{letter:'D:',label:'Data',size:465*GB}];
  case 'bad:health':return{ok:true,health:'Healthy',op:'OK',media:'HDD',model:'ST500LM030',readErr:0,writeErr:0,scan:'clean',warn:false};
  case 'drv:list':return[{letter:'C:',label:'Windows',size:237*GB,free:120*GB,media:'SSD'},{letter:'D:',label:'Data',size:465*GB,free:300*GB,media:'HDD'}];
+ case 'drv:opt':return{ok:true,letter:'D:',media:q.get('ssd')?'SSD':'HDD',mode:'quick',ops:[{cmd:'defrag.exe D: /O /U /V',exit:0,ok:true,secs:9,tail:['Pre-Optimization Report:','Total fragmented space = 3%','Defragmentation complete']}],before:q.get('ssd')?null:3,after:q.get('ssd')?null:1,secs:9,retrim:false,msg:'Windows finished (exit 0)'};
  case 'drv:frag':return{ok:true,pct:18};
  case 'ms:list':return{edge:[{id:'edge_boost',harmful:true,admin:true,applied:false},{id:'edge_telemetry',harmful:true,admin:true,applied:false},{id:'edge_junk',harmful:true,admin:true,applied:false},{id:'edge_autostart',harmful:true,applied:true},{id:'ms_consumer',harmful:true,admin:true,applied:false},{id:'edge_update',harmful:false,admin:true,applied:false}],apps:[{id:'Microsoft.BingNews',name:'BingNews',harmful:true},{id:'Clipchamp.Clipchamp',name:'Clipchamp.Clipchamp',harmful:true},{id:'Microsoft.MicrosoftSolitaireCollection',name:'MicrosoftSolitaireCollection',harmful:true},{id:'Microsoft.WindowsMaps',name:'WindowsMaps',harmful:false}]};
  case 'sys:info':return sys;

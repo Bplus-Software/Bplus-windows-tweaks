@@ -92,3 +92,23 @@ body.light #nav .grp{color:#556}
 #job .bar{margin-top:0}
 .bar.ind i{width:35%!important;animation:ind 1.2s ease-in-out infinite alternate;position:relative}
 @keyframes ind{from{margin-inline-start:0}to{margin-inline-start:65%}}
+
+/* dashboard layout 0.2.5: 3 equal columns, same gap everywhere */
+.dgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
+.dgrid .card{padding:18px 20px;display:flex;flex-direction:column;gap:10px}
+.dgrid .card h3{margin:0;font-size:14px}
+.dgrid .span2{grid-column:span 2}
+.dgrid .stack{display:grid;grid-template-rows:1fr 1fr;gap:16px}
+.dgrid .bar{margin-top:0}
+.dgrid .hc{align-items:center;text-align:center}
+.dgrid .hc h3{align-self:flex-start}
+.dgrid .c{text-align:center}
+.dgrid .big.sm{font-size:34px}
+.kvs{display:flex;flex-direction:column;gap:8px;margin-top:2px}
+.kv{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px}
+.rec{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:10px 0;font-size:13px;border-bottom:1px solid var(--bg)}
+.rec:last-child{border-bottom:0}
+@media(max-width:900px){.dgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.dgrid .span2{grid-column:span 2}}
+.dgrid button{white-space:nowrap}
+.dgrid .kv select{min-width:0}
+.dgrid .kv b{white-space:nowrap}

@@ -149,7 +149,7 @@ h('dev:info', () => devinfo.read());
 h('dev:save', async (text) => { const r = await dialog.showSaveDialog(mainWin, { defaultPath: 'device-info.txt', filters: [{ name: 'Text', extensions: ['txt'] }] }); if (r.canceled || !r.filePath) return false; fs.writeFileSync(r.filePath, String(text || ''), 'utf8'); return true; });
 h('drv:list', () => tools.driveList());
 h('drv:frag', (l) => tools.fragmentation(l));
-h('drv:opt', (l) => tools.optimizeDrive(prog, l));
+h('drv:opt', (l, mode) => tools.optimizeDrive(prog, l, mode === 'full' ? 'full' : 'quick'));
 h('bad:drives', () => tools.fixedDrives());
 h('bad:health', (l) => tools.badHealth(l));
 h('bad:surface', (l) => tools.chkdskSurface(l, prog));

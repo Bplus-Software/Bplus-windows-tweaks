@@ -363,12 +363,30 @@ async function diskOptPage(m) {
     const info = h('span', { class: 'muted', style: 'font-size:12px' }, d.media === 'SSD' ? T('optSSD') : d.media === 'HDD' ? T('optHDD') : T('optUnknown'));
     const fr = h('span', { class: 'muted', style: 'font-size:12px' });
     const anBtn = d.media === 'SSD' ? null : h('button', { class: 'sec', onclick: async () => { anBtn.disabled = true; fr.textContent = '...'; const r = await call('drv:frag', d.letter); anBtn.disabled = false; fr.textContent = r && r.ok ? T('optFrag') + ': ' + r.pct + '%' : (r && r.msg === 'Needs administrator' ? T('needsAdmin') : T('devNA')); } }, T('optAnalyze'));
-    const btn = h('button', { onclick: async () => {
-      if (!(await confirmBox(T('optConfirm') + ' ' + d.letter + '?', [d.media === 'SSD' ? T('optSSDnote') : d.media === 'HDD' ? T('optHDDnote') : T('optUnknownNote')]))) return;
-      btn.disabled = true; const r = await runJob(T('a_trim') + ' ' + d.letter, () => call('drv:opt', d.letter)); btn.disabled = false;
-      if (r) toast(r.msg || (r.ok ? 'OK' : 'Failed'), 9000);
-    } }, T('optRun'));
-    return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, d.letter + ' ' + d.label + '  |  ' + (d.media || '?')), h('span', {}, fmt(d.size) + '  (' + T('free') + ' ' + fmt(d.free) + ')'), info, fr), anBtn, btn);
+    const res = h('div', { class: 'optres' });
+    const show = (r) => {
+      if (!r) return;
+      const row = (k, v) => h('div', { class: 'kv' }, h('span', { class: 'muted' }, k), h('b', { style: 'direction:ltr' }, v));
+      const note = r.media === 'SSD' ? T('optResSSD') : r.secs < 30 ? T('optResFast') : null;
+      res.replaceChildren(h('div', { class: 'card', style: 'margin-top:8px' },
+        h('b', { class: r.ok ? 'ok' : 'bd' }, (r.ok ? '\u2713 ' : '\u2717 ') + (r.msg || '')),
+        row(T('dType'), r.media), row(T('optOp'), (r.ops || []).map((o) => o.cmd).join('  +  ')), row(T('optTime'), r.secs + ' s'),
+        r.media !== 'SSD' ? row(T('optFragBA'), (r.before == null ? '?' : r.before + '%') + '  >  ' + (r.after == null ? '?' : r.after + '%')) : null,
+        ...(r.ops || []).map((o) => row('exit', String(o.exit))),
+        r.needsAdmin ? h('div', { class: 'wr' }, T('needsAdmin')) : null,
+        note ? h('div', { class: 'muted', style: 'font-size:12px' }, note) : null,
+        h('details', {}, h('summary', {}, T('optOutput')), h('pre', { style: 'white-space:pre-wrap;direction:ltr;font-size:11px;margin:6px 0 0' }, (r.ops || []).map((o) => o.tail.join('\n')).join('\n---\n')))));
+    };
+    const run = async (mode) => {
+      const msg = mode === 'full' ? [T('optFullNote')] : [d.media === 'SSD' ? T('optSSDnote') : d.media === 'HDD' ? T('optHDDnote') : T('optUnknownNote')];
+      if (!(await confirmBox(T(mode === 'full' ? 'optFullConfirm' : 'optConfirm') + ' ' + d.letter + '?', msg))) return;
+      btn.disabled = true; if (fullBtn) fullBtn.disabled = true;
+      const r = await runJob(T('a_trim') + ' ' + d.letter, () => call('drv:opt', d.letter, mode));
+      btn.disabled = false; if (fullBtn) fullBtn.disabled = false; show(r);
+    };
+    const btn = h('button', { onclick: () => run('quick') }, T('optRun'));
+    const fullBtn = d.media === 'HDD' ? h('button', { class: 'sec', onclick: () => run('full') }, T('optFull')) : null;
+    return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, d.letter + ' ' + d.label + '  |  ' + (d.media || '?')), h('span', {}, fmt(d.size) + '  (' + T('free') + ' ' + fmt(d.free) + ')'), info, fr, res), anBtn, btn, fullBtn);
   }));
 }
 
