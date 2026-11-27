@@ -13,6 +13,8 @@ const updater = require('./lib/updater');
 const registry = require('./lib/registry');
 const tools = require('./lib/tools');
 const boot = require('./lib/boot');
+const devinfo = require('./lib/devinfo');
+const msapps = require('./lib/msapps');
 
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
@@ -141,6 +143,20 @@ h('boot:set', async (on) => { const ok = await setBootPopup(!!on); if (ok) write
 h('boot:open', () => { try { require('child_process').spawn(process.execPath, ['--open-startup'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
 h('boot:close', () => { if (popWin && !popWin.isDestroyed()) popWin.close(); else app.quit(); return true; });
 h('startup:suggest', async () => boot.suggest(await startup.list()));
+h('cpu:temp', () => tools.cpuTemp());
+h('sys:drive', () => tools.sysDriveStats());
+h('dev:info', () => devinfo.read());
+h('dev:save', async (text) => { const r = await dialog.showSaveDialog(mainWin, { defaultPath: 'device-info.txt', filters: [{ name: 'Text', extensions: ['txt'] }] }); if (r.canceled || !r.filePath) return false; fs.writeFileSync(r.filePath, String(text || ''), 'utf8'); return true; });
+h('drv:list', () => tools.driveList());
+h('drv:frag', (l) => tools.fragmentation(l));
+h('drv:opt', (l) => tools.optimizeDrive(prog, l));
+h('bad:drives', () => tools.fixedDrives());
+h('bad:health', (l) => tools.badHealth(l));
+h('bad:surface', (l) => tools.chkdskSurface(l, prog));
+h('ms:list', () => msapps.list());
+h('ms:edge', (ids) => msapps.applyEdge(ids, dataDir()));
+h('ms:remove', async (names) => { await system.createRestorePoint(); return msapps.removeApps(names); });
+h('ms:store', (family) => { if (/^[A-Za-z0-9._-]+_[a-z0-9]+$/.test(family || '')) { shell.openExternal('ms-windows-store://pdp/?PFN=' + family); return true; } return false; });
 h('ram:free', () => tools.freeRam());
 h('opt:list', () => optimize.list());
 h('opt:apply', (ids) => optimize.apply(ids, dataDir()));
@@ -240,23 +256,36 @@ h('wipe:running', () => tools.wipeRunning());
 
 // ---- duplicates: show groups of identical files, the user picks which copies to move to the Recycle Bin ----
 let lastDupGroups = [];
-h('dup:scan', async () => {
+let lastDupMode = 'quick';
+h('dup:drives', () => 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter((l) => { try { return fs.existsSync(l + ':\\'); } catch (e) { return false; } }).map((l) => l + ':\\'));
+h('dup:pickFolder', async () => { const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0]; });
+h('dup:scan', async (o) => {
   const t = cleaner.buildTargets().find((x) => x.id === 'duplicates');
-  const r = await cleaner.scanDuplicates(t);
-  lastDupGroups = r.groups;
-  return { groups: r.groups.slice(0, 300).map((g, gi) => ({ id: gi, files: g.map((f) => ({ path: f.path, size: f.size, mtime: f.mtime })) })), total: r.groups.length, size: r.size };
+  const mode = o && o.mode === 'deep' ? 'deep' : 'quick';
+  let roots = null; // null = the common folders (Downloads, Desktop, Documents)
+  if (o && o.where === 'drive' && /^[A-Za-z]:\\$/.test(o.path || '') && fs.existsSync(o.path)) roots = [o.path];
+  else if (o && o.where === 'folder' && typeof o.path === 'string' && path.isAbsolute(o.path) && fs.existsSync(o.path) && fs.statSync(o.path).isDirectory()) roots = [o.path];
+  const r = await cleaner.scanDuplicates(t, { roots, mode, onProgress: prog });
+  lastDupGroups = r.groups; lastDupMode = mode;
+  return { groups: r.groups.slice(0, 300).map((g, gi) => ({ id: gi, files: g.map((f) => ({ path: f.path, size: f.size, mtime: f.mtime })) })), total: r.groups.length, size: r.size, mode };
 });
 h('dup:delete', async (paths) => {
-  const roots = cleaner.allowedRoots(cleaner.buildTargets());
   const want = new Set(paths || []); let deleted = 0, freed = 0, skipped = 0;
   for (const g of lastDupGroups) {
     const sel = g.filter((f) => want.has(f.path));
     if (!sel.length) continue;
     if (sel.length >= g.length) { skipped += sel.length; continue; }            // always keep at least one copy
+    const keep = g.find((f) => !want.has(f.path));
+    let keepHash = null;
     for (const f of sel) {
       try {
         const st = fs.statSync(f.path);
-        if (!cleaner.isInside(f.path, roots) || st.size !== f.size || Math.abs(st.mtimeMs - f.mtime) > 1) { skipped++; continue; } // changed since the scan
+        if (cleaner.dupExcluded(f.path) && !cleaner.isInside(f.path, cleaner.allowedRoots(cleaner.buildTargets()))) { skipped++; continue; } // never system / program folders
+        if (st.size !== f.size || Math.abs(st.mtimeMs - f.mtime) > 1) { skipped++; continue; } // changed since the scan
+        if (lastDupMode === 'quick') { // quick scan compares size + start + end, so confirm the whole file before anything is removed
+          if (!keepHash) keepHash = await cleaner.hashFile(keep.path, false);
+          if ((await cleaner.hashFile(f.path, false)) !== keepHash) { skipped++; continue; }
+        }
         await shell.trashItem(f.path); deleted++; freed += f.size; logLine({ t: Date.now(), dup: f.path, size: f.size });
       } catch (e) { skipped++; }
     }

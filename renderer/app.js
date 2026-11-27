@@ -22,7 +22,7 @@ function confirmBox(text, extra = []) {
   });
 }
 const call = (ch, ...a) => window.api.invoke(ch, ...a);
-const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['apps', 'swupdate', 'ctx', 'health', 'network']], ['safetyG', ['restore', 'settings']]];
+const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['restore', 'settings']]];
 const pages = groups.flatMap((g) => g[1]);
 const navName = (p) => T('nav_' + p);
 
@@ -48,7 +48,7 @@ function go(p) { state.page = p; renderNav(); renderPage(); }
 function renderPage() {
   const m = $('#main'); m.replaceChildren();
   if (!state.boot.isWin) m.append(h('div', { class: 'banner' }, T('notWindows')));
-  ({ dashboard, clean: cleanPage, optimize, startup, apps, disk, privacy, restore, settings, registry: registryPage, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: healthPage, network: networkPage, diskmap: diskmapPage }[state.page])(m);
+  ({ dashboard, clean: cleanPage, optimize, startup, apps, disk, privacy, restore, settings, registry: registryPage, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: healthPage, network: networkPage, diskmap: diskmapPage, device: devicePage, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage }[state.page])(m);
 }
 
 // ---------- Dashboard ----------
@@ -79,11 +79,13 @@ async function dashboard(m) {
     const bar = (v) => h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(v * 100) + '%' }));
     box.replaceChildren(
       h('div', { class: 'cards' },
-        h('div', { class: 'card' }, h('h3', {}, T('healthScore')), h('div', { class: 'big ' + col }, r.score)),
-        h('div', { class: 'card' }, h('h3', {}, T('diskC')), h('div', { class: 'muted' }, fmt(r.sys.disk.total - r.sys.disk.free) + ' ' + T('of') + ' ' + fmt(r.sys.disk.total)), bar(du)),
+        h('div', { class: 'card' }, h('h3', {}, T('healthScore')), gauge(r.score, col), h('h3', { style: 'margin-top:14px' }, T('recs')), h('div', { id: 'recs' })),
+        h('div', { class: 'card' }, h('h3', {}, T('diskC')), h('div', { class: 'muted' }, fmt(r.sys.disk.total - r.sys.disk.free) + ' ' + T('of') + ' ' + fmt(r.sys.disk.total)), bar(du),
+          h('div', { class: 'factor' }, h('span', {}, T('freeSp')), h('b', {}, fmt(r.sys.disk.free))), h('div', { class: 'factor' }, h('span', {}, T('dType')), h('b', { id: 'dvType' }, '...')), h('div', { class: 'factor' }, h('span', {}, T('dHealth')), h('b', { id: 'dvHealth' }, '...')), h('div', { class: 'factor' }, h('span', {}, T('dRW')), h('b', { id: 'dvRW', style: 'direction:ltr' }, '...'))),
         h('div', { class: 'card' }, h('h3', {}, T('memory')), h('div', { class: 'muted' }, fmt(r.sys.mem.used) + ' ' + T('of') + ' ' + fmt(r.sys.mem.total)), bar(mu),
           h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', id: 'ramBtn', onclick: freeRam }, T('freeRam')), h('span', { class: 'muted', style: 'font-size:12px' }, T('ramEvery')),
             h('select', { onchange: async (e) => { state.boot.settings = await call('settings:set', { ramAuto: +e.target.value }); } }, [0, 5, 10, 30, 60].map((v) => h('option', { value: v, selected: (state.boot.settings.ramAuto || 0) === v }, v ? v + ' ' + T('minShort') : T('toggleOff'))))), h('div', { class: 'muted', id: 'ramRes', style: 'font-size:12px;margin-top:6px' }, T('freeRamNote') + ' ' + T('ramAutoNote'))),
+        h('div', { class: 'card' }, h('h3', {}, T('cpuTemp')), h('div', { class: 'big', style: 'font-size:34px', id: 'tempVal' }, '...'), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempNote' }, '')),
         h('div', { class: 'card' }, h('h3', {}, T('startupApps')), h('div', { class: 'big', style: 'font-size:34px' }, r.startupEnabled), h('div', { class: 'muted' }, T('enabled')))),
       h('div', { class: 'cards', style: 'grid-template-columns:1fr 1fr' },
         h('div', { class: 'card' }, h('h3', {}, T('scanSummary')),
@@ -96,6 +98,36 @@ async function dashboard(m) {
   }
   m.append(row);
   if (state.dash) draw(); else runScore();
+  async function showDrive() {
+    const d = await call('sys:drive'); const g = (i) => $('#' + i); if (!g('dvType')) return;
+    const mb = (v) => (v / 1048576).toFixed(1);
+    state.driveHealth = d && d.ok ? d.health : '';
+    if (!d || !d.ok) { ['dvType', 'dvHealth', 'dvRW'].forEach((i) => { g(i).textContent = T('tempNA'); }); return; }
+    g('dvType').textContent = /ssd/i.test(d.media) ? 'SSD' : /hdd|unspec/i.test(d.media) ? (/unspec/i.test(d.media) ? T('tempNA') : 'HDD') : (d.media || T('tempNA'));
+    g('dvHealth').textContent = d.health ? (/healthy/i.test(d.health) ? T('dOk') : d.health) : T('tempNA');
+    g('dvHealth').className = /healthy/i.test(d.health) ? 'ok' : d.health ? 'wr' : '';
+    g('dvRW').textContent = d.read == null ? T('tempNA') : 'R ' + mb(d.read) + ' / W ' + mb(d.write) + ' MB/s' + (d.busy != null ? '  |  ' + d.busy + '%' : '');
+  }
+  function drawRecs() {
+    const el = $('#recs'); if (!el) return; const R = [];
+    const junk = state.dash.items.filter((i) => i.safety === 'safe').reduce((s, i) => s + i.size, 0);
+    if (junk > 500 * 1048576) R.push(['rJunk', fmt(junk), 'clean', 'goClean']);
+    if (state.dash.startupEnabled > 8) R.push(['rStartup', state.dash.startupEnabled, 'startup', 'rGoStartup']);
+    const mem = state.dash.sys.mem; if (mem.used / mem.total > 0.8) R.push(['rRam', Math.round(100 * mem.used / mem.total) + '%', 'dashboard', 'freeRam']);
+    const dk = state.dash.sys.disk; if (dk.total && dk.free / dk.total < 0.15) R.push(['rDisk', fmt(dk.free), 'diskmap', 'rGoDisk']);
+    if (state.driveHealth && !/healthy/i.test(state.driveHealth)) R.push(['rHealth', state.driveHealth, 'badsectors', 'rGoHealth']);
+    if (state.swCount > 0) R.push(['rUpd', state.swCount, 'swupdate', 'rGoUpd']);
+    el.replaceChildren(...(R.length ? R.slice(0, 4).map(([k, v, pg, bt]) => h('div', { class: 'factor', style: 'flex-direction:column;align-items:flex-start;gap:6px;padding:8px 0' }, h('span', { style: 'font-size:13px' }, T(k).replace('{v}', v)), h('button', { class: 'sec', style: 'padding:4px 12px;font-size:12px', onclick: () => (pg === 'dashboard' ? freeRam() : go(pg)) }, T(bt)))) : [h('div', { class: 'ok' }, T('rNone'))]));
+  }
+  drawRecs();
+  if (state.swCount === undefined) call('sw:list').then((x) => { state.swCount = x && x.items ? x.items.length : 0; drawRecs(); }).catch(() => {});
+  setTimeout(() => showDrive().then(() => { drawRecs(); }), 300);
+  async function showTemp() {
+    const t = await call('cpu:temp'); const v = $('#tempVal'), n = $('#tempNote'); if (!v) return;
+    if (t && t.ok) { v.textContent = '\u200E' + t.c + ' \u00B0C'; v.className = 'big ' + (t.c < 70 ? 'ok' : t.c < 85 ? 'wr' : 'bd'); n.textContent = T('tempNote'); }
+    else { v.textContent = T('tempNA'); v.style.fontSize = '22px'; n.textContent = T('tempNAnote'); }
+  }
+  setTimeout(showTemp, 600);
 }
 
 // ---------- Clean / Privacy (shared list) ----------
@@ -249,6 +281,8 @@ async function apps(m) {
   const key = (a) => a.name + '|' + a.version;
   const pending = new Set(); // programs whose uninstaller was started, waiting for them to leave the list
   const q = h('input', { type: 'text', placeholder: T('search') });
+  let sortBy = 'size';
+  const sortSel = h('select', { onchange: (e) => { sortBy = e.target.value; draw(); } }, [['size', T('sortSize')], ['name', T('sortName')], ['date', T('sortDate')]].map(([v, t]) => h('option', { value: v }, t)));
   const out = h('div', { class: 'list' });
   let busy = false, alive = true, timer = null;
   async function reload(silent) {
@@ -272,7 +306,7 @@ async function apps(m) {
     }, 4000);
   }
   function draw() {
-    const f = l.filter((a) => a.name.toLowerCase().includes(q.value.toLowerCase()));
+    const f = l.filter((a) => a.name.toLowerCase().includes(q.value.toLowerCase())).sort((x, y) => sortBy === 'name' ? x.name.localeCompare(y.name) : sortBy === 'date' ? String(y.installDate || '').localeCompare(String(x.installDate || '')) : (y.sizeKB || 0) - (x.sizeKB || 0));
     out.replaceChildren(...f.map((a) => {
       const wait = pending.has(key(a));
       return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  '))),
@@ -285,7 +319,7 @@ async function apps(m) {
   window.addEventListener('focus', () => { if (alive && document.body.contains(out)) reload(true); });
   new MutationObserver((_, ob) => { if (!document.body.contains(out)) { alive = false; clearInterval(timer); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
   q.addEventListener('input', draw);
-  m.append(h('div', { class: 'row' }, q, h('button', { class: 'sec', onclick: () => reload(true) }, T('refresh'))), out); draw();
+  m.append(h('div', { class: 'row' }, q, sortSel, h('button', { class: 'sec', onclick: () => reload(true) }, T('refresh'))), out); draw();
 }
 
 // ---------- Big files ----------
@@ -297,11 +331,16 @@ async function disk(m) {
     out.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
     const l = await call('disk:big', +min.value);
     if (l.error) { out.replaceChildren(h('p', { class: 'bd' }, l.error)); return; }
-    out.replaceChildren(...(l.length ? l.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
+    const kinds = { videos: /\.(mp4|mkv|avi|mov|wmv|webm|ts)$/i, archives: /\.(iso|zip|rar|7z|tar|gz|img|vhdx?)$/i };
+    const shown = l.filter((f) => !bigKind || (bigKind === 'other' ? !kinds.videos.test(f.path) && !kinds.archives.test(f.path) : kinds[bigKind].test(f.path)));
+    const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ' + fmt(shown.reduce((x, f) => x + f.size, 0)));
+    out.replaceChildren(tot, ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
       h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
       h('button', { class: 'danger', onclick: async (e) => { if (await confirmBox(T('toBin') + '?', [f.path])) { const ok = await call('disk:trash', f.path); if (ok === true) e.target.closest('.item').remove(); else toast('Failed'); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
   }
-  m.append(h('div', { class: 'row' }, h('span', { class: 'muted' }, T('minSize')), min, h('button', { onclick: go2 }, T('scan'))), out);
+  let bigKind = '';
+  const kindSel = h('select', { onchange: (e) => { bigKind = e.target.value; go2(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v }, t)));
+  m.append(h('div', { class: 'row' }, h('span', { class: 'muted' }, T('minSize')), min, kindSel, h('button', { onclick: go2 }, T('scan'))), out);
 }
 
 // ---------- Restore ----------
@@ -370,3 +409,16 @@ window.api.on('ram:auto', (r) => { const res = $('#ramRes'); if (res) res.textCo
   call('sys:info').then((s) => { if (s && !s.error) { state.sys = s; renderNav(); } });
   if (state.boot.settings.autoCheck) call('update:check').then((r) => { if (r && r.newer) { const b = h('div', { class: 'banner' }, T('newVersion') + ': ' + r.latest.tag, h('button', { onclick: () => go('settings') }, T('updates'))); $('#main').prepend(b); } });
 })();
+
+// Calm half-circle meter: thin arc, no glow, colour follows the score.
+function gauge(score, col) {
+  const NS = 'http://www.w3.org/2000/svg', R = 70, C = Math.PI * R, v = Math.max(0, Math.min(100, score)) / 100;
+  const el = (n, at) => { const e = document.createElementNS(NS, n); for (const k in at) e.setAttribute(k, at[k]); return e; };
+  const svg = el('svg', { viewBox: '0 0 180 105', width: '180', height: '105', style: 'display:block;margin:4px auto 0' });
+  const path = 'M 20 90 A 70 70 0 0 1 160 90';
+  svg.append(el('path', { d: path, fill: 'none', stroke: 'currentColor', 'stroke-opacity': '.15', 'stroke-width': '10', 'stroke-linecap': 'round' }));
+  const colr = col === 'ok' ? 'var(--ok,#3ecf8e)' : col === 'wr' ? 'var(--wr,#e5a93c)' : 'var(--bd,#ef5b5b)';
+  svg.append(el('path', { d: path, fill: 'none', stroke: colr, 'stroke-width': '10', 'stroke-linecap': 'round', 'stroke-dasharray': (C * v) + ' ' + C }));
+  const t = el('text', { x: '90', y: '86', 'text-anchor': 'middle', 'font-size': '34', 'font-weight': '700', fill: colr }); t.textContent = String(score); svg.append(t);
+  const w = h('div', {}); w.append(svg); return w;
+}

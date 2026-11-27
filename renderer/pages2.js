@@ -75,10 +75,24 @@ async function registryPage(m) {
 async function duplicatesPage(m) {
   head(m, 'duplicates');
   m.append(h('div', { class: 'banner' }, T('dupHow')));
-  const box = h('div', {}); m.append(box);
+  const box = h('div', {});
+  // Options: where to look, and how carefully. Defaults = common folders + quick.
+  const opt = { where: 'common', path: null, mode: 'quick' };
+  const drives = (await call('dup:drives')) || [];
+  const whereSel = h('select', { onchange: async (e) => {
+    const v = e.target.value;
+    if (v === 'folder') { const pth = await call('dup:pickFolder'); if (!pth) { e.target.value = opt.where === 'drive' ? 'drive:' + opt.path : opt.where; return; } opt.where = 'folder'; opt.path = pth; folderLbl.textContent = pth; }
+    else if (v.startsWith('drive:')) { opt.where = 'drive'; opt.path = v.slice(6); folderLbl.textContent = ''; }
+    else { opt.where = 'common'; opt.path = null; folderLbl.textContent = ''; }
+  } }, h('option', { value: 'common' }, T('dupWhereCommon')), ...(Array.isArray(drives) ? drives : []).map((d) => h('option', { value: 'drive:' + d }, T('dupWhereDrive') + ' ' + d)), h('option', { value: 'folder' }, T('dupWhereFolder')));
+  const folderLbl = h('span', { class: 'muted', style: 'font-size:12px' });
+  const modeSel = h('select', { onchange: (e) => { opt.mode = e.target.value; modeNote.textContent = T(opt.mode === 'deep' ? 'dupDeepNote' : 'dupQuickNote'); } }, h('option', { value: 'quick' }, T('dupQuick')), h('option', { value: 'deep' }, T('dupDeep')));
+  const modeNote = h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, T('dupQuickNote'));
+  m.append(h('div', { class: 'card', style: 'margin-bottom:14px' }, h('div', { class: 'row' }, h('span', { class: 'muted' }, T('dupWhere')), whereSel, folderLbl), h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'muted' }, T('dupMode')), modeSel), modeNote), box);
   async function go2() {
     box.replaceChildren(loading());
-    const r = await call('dup:scan');
+    const r = await runJob(T('findDupes'), () => call('dup:scan', opt));
+    if (!r) { box.replaceChildren(h('button', { onclick: go2 }, T('findDupes'))); return; }
     if (!r || !Array.isArray(r.groups)) { box.replaceChildren(errBox(r) || h('p', { class: 'muted' }, T('none'))); return; }
     if (!r.groups.length) { box.replaceChildren(h('p', { class: 'ok' }, T('dupNone')), h('button', { class: 'sec', onclick: go2 }, T('scan'))); return; }
     const del = {}; // path -> true when ticked for the Recycle Bin
@@ -101,7 +115,7 @@ async function duplicatesPage(m) {
           if (g.files.every((x) => del[x.path])) { del[f.path] = false; e.target.checked = false; toast(T('dupKeepOne')); }
           upd();
         } }), h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path + '  |  ' + new Date(f.mtime).toLocaleDateString())))))),
-      h('div', { class: 'row' }, btn, lab, h('button', { class: 'sec', onclick: go2 }, T('scan'))));
+      (r.mode === 'quick' ? h('p', { class: 'muted', style: 'font-size:12px' }, T('dupQuickVerify')) : null), h('div', { class: 'row' }, btn, lab, h('button', { class: 'sec', onclick: go2 }, T('scan'))));
     upd();
   }
   box.replaceChildren(h('button', { onclick: go2 }, T('findDupes')));
@@ -275,4 +289,121 @@ function wipeSection(m) {
   window.api.on('wipe:done', () => { running = false; b.textContent = T('wipeStart'); st.textContent = T('wipeDone'); });
   call('wipe:running').then((r) => { if (r === true) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); } });
   m.append(h('h1', { style: 'margin-top:26px;font-size:18px' }, T('wipeTitle')), h('p', { class: 'sub' }, T('wipeSub')), h('div', { class: 'row' }, b, st));
+}
+
+
+// ---------- Device details ----------
+async function devicePage(m) {
+  head(m, 'device');
+  const out = h('div', {}, loading()); m.append(out);
+  const d = await call('dev:info');
+  if (!d || d.error) { out.replaceChildren(errBox(d) || h('p', { class: 'muted' }, T('none'))); return; }
+  const GB = 1073741824, na = T('devNA');
+  const v = (x) => (x == null || x === '' ? na : String(x));
+  const dt = (s) => { const x = String(s || ''); const m1 = x.match(/Date\((\d+)\)/); if (m1) return new Date(+m1[1]).toLocaleDateString(); const t = Date.parse(x); return isNaN(t) ? v(x) : new Date(t).toLocaleDateString(); };
+  const memType = { 20: 'DDR', 21: 'DDR2', 24: 'DDR3', 26: 'DDR4', 34: 'DDR5' };
+  const S = [];
+  const sec = (title, rows) => S.push([title, rows.filter((r) => r)]);
+  const sys = d.sys || {}, os = d.os || {}, bd = d.board || {}, bi = d.bios || {};
+  sec(T('devSys'), [[T('devMaker'), v(sys.Manufacturer)], [T('devModel'), v(sys.Model)], [T('devBoard'), v(bd.Manufacturer) + ' ' + v(bd.Product)], ['BIOS', v(bi.SMBIOSBIOSVersion) + ' (' + dt(bi.ReleaseDate) + ')']]);
+  sec(T('devOS'), [['Windows', v(os.Caption)], [T('version'), v(os.Version) + ' (build ' + v(os.BuildNumber) + ')'], [T('devArch'), v(os.OSArchitecture)], [T('devInstall'), dt(os.InstallDate)]]);
+  sec(T('devCPU'), d.cpu.flatMap((c) => [[T('devName'), v(c.Name).trim()], [T('devCores'), v(c.NumberOfCores) + ' / ' + v(c.NumberOfLogicalProcessors)], [T('devClock'), c.MaxClockSpeed ? (c.MaxClockSpeed / 1000).toFixed(2) + ' GHz' : na]]));
+  const total = d.ram.reduce((a, r) => a + (+r.Capacity || 0), 0);
+  sec(T('devRAM') + (total ? ' (' + (total / GB).toFixed(0) + ' GB)' : ''), d.ram.map((r) => [(r.DeviceLocator || r.BankLabel || '#'), ((+r.Capacity || 0) / GB).toFixed(0) + ' GB  |  ' + (memType[r.SMBIOSMemoryType] || '') + '  ' + (r.ConfiguredClockSpeed || r.Speed || '?') + ' MHz  |  ' + v((r.Manufacturer || '').trim()) + '  ' + v((r.PartNumber || '').trim())]));
+  sec(T('devGPU'), d.gpu.flatMap((g) => [[T('devName'), v(g.Name)], [T('devDriver'), v(g.DriverVersion)], [T('devScreen'), g.CurrentHorizontalResolution ? g.CurrentHorizontalResolution + 'x' + g.CurrentVerticalResolution + ' @ ' + g.CurrentRefreshRate + ' Hz' : na]]));
+  sec(T('devDisks'), d.disks.map((x) => [v(x.FriendlyName), ((+x.Size || 0) / GB).toFixed(0) + ' GB  |  ' + v(x.MediaType) + '  |  ' + v(x.BusType) + '  |  ' + v(x.HealthStatus)]).concat(d.vols.map((x) => [x.DeviceID + ' ' + (x.VolumeName || ''), fmt(+x.Size || 0) + '  (' + T('free') + ' ' + fmt(+x.FreeSpace || 0) + ')  |  ' + v(x.FileSystem)])));
+  sec(T('devNet'), d.net.map((n) => [v(n.Name), v(n.InterfaceDescription) + '  |  ' + v(n.MacAddress) + '  |  ' + v(n.LinkSpeed)]).concat(d.ip.map((i) => ['IP ' + i.InterfaceAlias, v(i.IPAddress)])));
+  const text = S.map(([t, rows]) => t + '\n' + rows.map(([a, b]) => '  ' + a + ': ' + b).join('\n')).join('\n\n');
+  out.replaceChildren(
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, h('button', { class: 'sec', onclick: async () => { try { await navigator.clipboard.writeText(text); toast(T('devCopied')); } catch (e) { toast('Failed'); } } }, T('devCopy')),
+      h('button', { class: 'sec', onclick: async () => { const ok = await call('dev:save', text); if (ok === true) toast(T('devSaved')); } }, T('devSave'))),
+    ...S.filter(([, rows]) => rows.length).map(([t, rows]) => h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, t), ...rows.map(([a, b]) => h('div', { class: 'factor' }, h('span', { class: 'muted' }, a), h('b', { dir: 'auto', style: 'font-weight:500;text-align:end' }, b))))),
+    h('p', { class: 'muted', style: 'font-size:12px' }, T('devNote')));
+}
+
+
+// ---------- Bad sectors ----------
+async function badSectorsPage(m) {
+  head(m, 'badsectors');
+  m.append(h('div', { class: 'banner' }, T('badHonest')));
+  const drives = (await call('bad:drives')) || [];
+  if (!Array.isArray(drives) || !drives.length) { m.append(h('p', { class: 'muted' }, T('none'))); return; }
+  let cur = drives[0];
+  const sel = h('select', { onchange: (e) => { cur = drives.find((d) => d.letter === e.target.value); res.replaceChildren(); } }, drives.map((d) => h('option', { value: d.letter }, d.letter + ' ' + d.label + '  (' + fmt(d.size) + ')')));
+  const res = h('div', {});
+  const check = h('button', { onclick: async () => {
+    check.disabled = true; res.replaceChildren(loading());
+    const r = await runJob(T('badCheck'), () => call('bad:health', cur.letter)); check.disabled = false;
+    if (!r || !r.ok) { res.replaceChildren(h('p', { class: 'bd' }, (r && r.msg) || T('needsAdmin'))); return; }
+    const row = (a, b) => h('div', { class: 'factor' }, h('span', { class: 'muted' }, a), h('b', { dir: 'auto', style: 'font-weight:500' }, b == null || b === '' ? T('devNA') : String(b)));
+    res.replaceChildren(h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, (r.model || cur.letter) + '  ', h('span', { class: r.warn ? 'bd' : 'ok' }, r.warn ? T('badWarnTitle') : T('hGood'))),
+      row(T('hStatus'), r.health + ' / ' + r.op), row(T('hType'), r.media), row(T('hErr'), (r.readErr == null ? T('devNA') : r.readErr) + ' / ' + (r.writeErr == null ? T('devNA') : r.writeErr)),
+      row(T('badFS'), r.scan === 'clean' ? T('badFSClean') : r.scan ? r.scan : (r.scanNote || T('devNA'))),
+      r.warn ? h('p', { class: 'bd' }, T('badBackup')) : h('p', { class: 'muted', style: 'font-size:12px' }, T('badNoSMART'))));
+  } }, T('badCheck'));
+  const surf = h('button', { class: 'danger', onclick: async () => {
+    const notes = [T('badSurf1'), T('badSurf2'), cur.system ? T('badSurfSys') : T('badSurfOther'), T('badBackup')];
+    if (!(await confirmBox(T('badSurfTitle') + ' ' + cur.letter + '?', notes))) return;
+    const r = await runJob(T('badSurfTitle') + ' ' + cur.letter, () => call('bad:surface', cur.letter));
+    if (!r) return;
+    res.replaceChildren(h('div', { class: 'card' }, r.scheduled ? h('p', { class: 'ok' }, T('badScheduled')) : r.ok ? h('p', { class: r.badKB && r.badKB !== '0' ? 'bd' : 'ok' }, T('badDone') + ': ' + (r.badKB != null ? r.badKB + ' KB ' + T('badInBad') : T('devNA'))) : h('p', { class: 'bd' }, r.msg === 'Needs administrator' ? T('needsAdmin') : (r.msg || r.error || 'Failed'))));
+  } }, T('badSurf'));
+  m.append(h('div', { class: 'row' }, sel, check), res, h('h3', { style: 'margin-top:22px' }, T('badSurfHead')), h('p', { class: 'muted' }, T('badSurfSub')), h('div', { class: 'row' }, surf));
+}
+
+
+// ---------- Drive optimize ----------
+async function diskOptPage(m) {
+  head(m, 'diskopt');
+  m.append(h('div', { class: 'banner' }, T('optHonest')));
+  const out = h('div', { class: 'list' }, loading()); m.append(out);
+  const l = await call('drv:list');
+  if (!Array.isArray(l) || !l.length) { out.replaceChildren(errBox(l) || h('p', { class: 'muted' }, T('none'))); return; }
+  out.replaceChildren(...l.map((d) => {
+    const info = h('span', { class: 'muted', style: 'font-size:12px' }, d.media === 'SSD' ? T('optSSD') : d.media === 'HDD' ? T('optHDD') : T('optUnknown'));
+    const fr = h('span', { class: 'muted', style: 'font-size:12px' });
+    const anBtn = d.media === 'SSD' ? null : h('button', { class: 'sec', onclick: async () => { anBtn.disabled = true; fr.textContent = '...'; const r = await call('drv:frag', d.letter); anBtn.disabled = false; fr.textContent = r && r.ok ? T('optFrag') + ': ' + r.pct + '%' : (r && r.msg === 'Needs administrator' ? T('needsAdmin') : T('devNA')); } }, T('optAnalyze'));
+    const btn = h('button', { onclick: async () => {
+      if (!(await confirmBox(T('optConfirm') + ' ' + d.letter + '?', [d.media === 'SSD' ? T('optSSDnote') : d.media === 'HDD' ? T('optHDDnote') : T('optUnknownNote')]))) return;
+      btn.disabled = true; const r = await runJob(T('a_trim') + ' ' + d.letter, () => call('drv:opt', d.letter)); btn.disabled = false;
+      if (r) toast(r.msg || (r.ok ? 'OK' : 'Failed'), 9000);
+    } }, T('optRun'));
+    return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, d.letter + ' ' + d.label + '  |  ' + (d.media || '?')), h('span', {}, fmt(d.size) + '  (' + T('free') + ' ' + fmt(d.free) + ')'), info, fr), anBtn, btn);
+  }));
+}
+
+
+// ---------- Edge and Microsoft apps ----------
+async function msAppsPage(m) {
+  head(m, 'msapps');
+  m.append(h('div', { class: 'banner' }, T('msHonest')));
+  const out = h('div', {}, loading()); m.append(out);
+  const r = await call('ms:list');
+  if (!r || r.error) { out.replaceChildren(errBox(r) || h('p', { class: 'muted' }, T('none'))); return; }
+  const pickE = {}, pickA = {};
+  r.edge.forEach((e) => { pickE[e.id] = e.harmful && !e.applied; });
+  r.apps.forEach((a) => { pickA[a.id] = a.harmful; });
+  const lab = (e) => h('label', { class: 'row', style: 'align-items:flex-start' }, h('input', { type: 'checkbox', checked: !!pickE[e.id], disabled: e.applied, onchange: (ev) => { pickE[e.id] = ev.target.checked; } }),
+    h('span', {}, h('b', {}, T('ms_' + e.id)), e.applied ? h('span', { class: 'tag safe', style: 'margin-inline-start:8px' }, T('applied')) : null, h('div', { class: 'muted', style: 'font-size:12px' }, T('ms_' + e.id + '_w'))));
+  const appRow = (a) => h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!pickA[a.id], onchange: (ev) => { pickA[a.id] = ev.target.checked; } }), a.name);
+  const msg = h('p', { class: 'muted' });
+  const goBtn = h('button', { onclick: async () => {
+    const ids = r.edge.filter((e) => pickE[e.id] && !e.applied).map((e) => e.id), apps = r.apps.filter((a) => pickA[a.id]);
+    if (!ids.length && !apps.length) return;
+    const notes = [ids.length ? T('msConfirmEdge') : null, apps.length ? T('msConfirmApps') + ': ' + apps.map((a) => a.name).join(', ') : null, T('msNoUninstall')].filter(Boolean);
+    if (!(await confirmBox(T('msApply') + '?', notes))) return;
+    goBtn.disabled = true; let bad = 0;
+    if (ids.length) { const x = await runJob(T('msEdgeTitle'), () => call('ms:edge', ids)); bad += (x || []).filter((y) => !y.ok).length; }
+    if (apps.length) { const x = await runJob(T('msAppsTitle'), () => call('ms:remove', apps.map((a) => a.id))); bad += (x || []).filter((y) => !y.ok).length; }
+    msg.textContent = bad ? bad + ' ' + T('msFailed') : T('msDone');
+    state.dash = null; setTimeout(() => go('msapps'), 1800);
+  } }, T('msApply'));
+  const harmfulApps = r.apps.filter((a) => a.harmful), otherApps = r.apps.filter((a) => !a.harmful);
+  out.replaceChildren(
+    h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, T('msEdgeTitle')), ...r.edge.filter((e) => e.harmful).map(lab)),
+    h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, T('msAppsTitle')), harmfulApps.length ? h('div', {}, ...harmfulApps.map(appRow)) : h('p', { class: 'muted' }, T('msNoApps')), p0(T('msAppsNote'))),
+    h('details', { style: 'margin-bottom:12px' }, h('summary', {}, T('msAdvanced')),
+      h('div', { class: 'card', style: 'margin-top:8px' }, ...r.edge.filter((e) => !e.harmful).map(lab), ...otherApps.map(appRow))),
+    h('div', { class: 'row' }, goBtn, h('button', { class: 'sec', onclick: async () => { const x = await call('opt:undoLast'); toast(x && x.none ? T('none') : T('msUndone')); setTimeout(() => go('msapps'), 800); } }, T('undoLast'))), msg);
+  function p0(t) { return h('p', { class: 'muted', style: 'font-size:12px' }, t); }
 }
