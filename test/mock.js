@@ -5,6 +5,8 @@ const sys={admin:false,disk:{total:475*GB,free:261*GB},mem:{total:16*GB,used:9.1
 const L={};window.api={on:(c,f)=>{(L[c]=L[c]||[]).push(f);return()=>{L[c]=L[c].filter(x=>x!==f)}},invoke:async(ch,...a)=>{switch(ch){
  case 'opt:action':{const steps=[['Starting. Windows picks TRIM for SSD or defrag for HDD...'],['Pre-Optimization',0.12],['Retrim: 38%',0.38],['Retrim: 71%',0.71]];for(const [t,p] of steps){(L['job:progress']||[]).forEach(f=>f({text:t,pct:p}));await new Promise(r=>setTimeout(r,q.get('hold')?3600000:700));}return{ok:true,msg:'Drive optimization finished'}}
  case 'app:boot':return{version:'0.1.0',locale:q.get('lang')==='ar'?'ar-SA':'en-US',settings:{lang:'auto',theme:'dark',autoCheck:false,includePre:true},isWin:true};
+ case 'ram:free':return{ok:true,freed:1.3*GB,count:74};
+ case 'startup:suggest':return[{id:'HKCU|Discord',name:'Discord'},{id:'HKCU|Steam',name:'Steam'},{id:'HKCU|OneDrive',name:'OneDrive'}];
  case 'sys:info':return sys;
  case 'score':return{sys,items,startupEnabled:14,tweaks:tw,score:76,factors:[{key:'junk',points:19,detail:'6.4 GB'},{key:'startup',points:8,detail:'14'},{key:'tweaks',points:4,detail:'2'}]};
  case 'clean:scan':return a[0][0]==='privacy'?[['recent_files','safe',0,52],['typed_paths','safe',0,6],['run_history','safe',0,9],['clipboard','safe',0,1]].map(([id,safety,size,count])=>({id,safety,size,count,admin:false,sample:[]})):items;

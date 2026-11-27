@@ -1,0 +1,9 @@
+html,body{margin:0;background:transparent;overflow:hidden;font-family:'Segoe UI',Tahoma,sans-serif;color:#e8ecf5;user-select:none}
+#card{margin:8px;background:rgba(32,35,48,.82);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:12px 14px}
+.top{display:flex;justify-content:space-between;align-items:center;font-size:12px}.top b{color:#8dbbff}.top span{color:#9aa3b8}
+.mid{display:flex;align-items:center;gap:14px;margin-top:6px}.lbl{font-size:12px;color:#aab2c5}.num{font-size:30px;font-weight:700;line-height:1.1}.num small{font-size:15px;font-weight:500}
+.v{font-size:12px}.fast{color:#4ade80}.mid2{color:#fbbf24}.slow{color:#f87171}
+.sl{font-size:12.5px;color:#aab2c5;margin-top:8px}
+.btns{display:flex;gap:8px;margin-top:10px}button{border:0;border-radius:8px;padding:8px 12px;font:inherit;font-size:13px;cursor:pointer}
+.p{flex:1;background:#3b82f6;color:#fff}.s{background:rgba(255,255,255,.1);color:#cfd6e6}
+.bar{height:3px;background:#3b82f6;border-radius:2px;margin-top:12px}

@@ -12,11 +12,12 @@ const system = require('./lib/system');
 const updater = require('./lib/updater');
 const registry = require('./lib/registry');
 const tools = require('./lib/tools');
+const boot = require('./lib/boot');
 
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
 const logFile = () => path.join(dataDir(), 'clean-log.jsonl');
-const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true };
+const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true, ramAuto: 0, bootPopup: false, bootLast: 0 };
 function readSettings() { try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch (e) { return { ...defaults }; } }
 function writeSettings(s) { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 1)); }
 function logLine(o) { try { fs.appendFileSync(logFile(), JSON.stringify(o) + '\n'); } catch (e) {} }
@@ -29,8 +30,9 @@ const prog = (p) => send('job:progress', p);
 const send = (ch, d) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(ch, d); };
 
 app.setAppUserModelId('com.bplussoftware.windowstweaks');
-if (!app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', () => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); } });
+const POPUP = process.argv.includes('--boot-popup');
+if (!POPUP && !app.requestSingleInstanceLock()) app.quit();
+app.on('second-instance', (_e, argv) => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); if ((argv || []).includes('--open-startup')) send('nav', 'startup'); } });
 
 async function autoClean() {
   const { items, store } = await cleaner.scan(['clean']);
@@ -49,18 +51,67 @@ function createWindow() {
   mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\/github\.com\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   mainWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  if (process.argv.includes('--open-startup')) mainWin.webContents.once('did-finish-load', () => setTimeout(() => send('nav', 'startup'), 400));
+}
+
+// ---- Boot popup (opt-in, runs from a per-user Run entry, exits after the card) ----
+const BOOT_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', BOOT_RUN_NAME = 'BplusWindowsTweaksBootPopup';
+let popWin = null;
+async function runBootPopup() {
+  const s = readSettings();
+  if (!s.bootPopup || !win.isWin) { app.quit(); return; }
+  let info = null;
+  for (let i = 0; i < 9; i++) { // wait up to ~2 min for Windows to write this boot's measurement
+    await new Promise((r) => setTimeout(r, i === 0 ? 20000 : 12000));
+    info = await boot.bootInfo(); if (info && info.fresh) break;
+  }
+  if (!info || info.time === s.bootLast) { app.quit(); return; } // nothing readable, or already shown
+  writeSettings({ ...readSettings(), bootLast: info.time });
+  const sug = boot.suggest(await startup.list());
+  const lang = /^ar/i.test(app.getLocale()) && s.lang !== 'en' || s.lang === 'ar' ? 'ar' : 'en';
+  const wa = require('electron').screen.getPrimaryDisplay().workArea;
+  popWin = new BrowserWindow({ width: 360, height: 210, x: wa.x + 10, y: wa.y + wa.height - 220, frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: true, hasShadow: false, show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  const qs = new URLSearchParams({ secs: String(info.secs), n: String(sug.length), names: sug.slice(0, 3).map((e) => e.name).join(', '), prev: info.fresh ? '0' : '1', lang });
+  popWin.loadFile(path.join(__dirname, 'renderer', 'boot.html'), { search: qs.toString() });
+  popWin.once('ready-to-show', () => popWin.showInactive());
+  popWin.on('closed', () => app.quit());
+}
+async function setBootPopup(on) {
+  if (!win.isWin) return false;
+  if (on) return win.regSet(BOOT_RUN_KEY, BOOT_RUN_NAME, 'REG_SZ', '"' + process.execPath + '" --boot-popup');
+  await win.regDelete(BOOT_RUN_KEY, BOOT_RUN_NAME); return true;
 }
 
 app.whenReady().then(async () => {
   if (process.argv.includes('--auto-clean')) { try { await autoClean(); } catch (e) {} app.quit(); return; }
+  if (POPUP) { runBootPopup(); return; }
   createWindow();
+  startRamTimer();
 });
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => { if (!POPUP) app.quit(); });
 
 const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...a) => { try { return await fn(...a); } catch (err) { return { error: String((err && err.message) || err) }; } });
 
 h('app:boot', async () => ({ version: app.getVersion(), locale: app.getLocale(), settings: readSettings(), isWin: win.isWin, exe: process.execPath, dataDir: dataDir() }));
-h('settings:set', (s) => { const cur = { ...readSettings(), ...s }; writeSettings(cur); return cur; });
+h('settings:set', (s) => {
+  const patch = { ...s };
+  if ('ramAuto' in patch) patch.ramAuto = [0, 5, 10, 30, 60].includes(+patch.ramAuto) ? +patch.ramAuto : 0;
+  const cur = { ...readSettings(), ...patch }; writeSettings(cur);
+  if ('ramAuto' in patch) startRamTimer();
+  return cur;
+});
+// Optional automatic RAM optimize: only while the app is open (it has no tray), off by default.
+let ramTimer = null, ramBusy = false;
+function startRamTimer() {
+  if (ramTimer) clearInterval(ramTimer); ramTimer = null;
+  const min = readSettings().ramAuto;
+  if (!min || !win.isWin) return;
+  ramTimer = setInterval(async () => {
+    if (ramBusy) return; ramBusy = true;
+    try { const r = await tools.freeRam(); if (r && r.ok) send('ram:auto', r); } finally { ramBusy = false; }
+  }, min * 60000);
+}
 h('sys:info', () => system.info());
 h('sys:relaunchAdmin', async () => {
   if (!win.isWin) return false;
@@ -86,6 +137,11 @@ h('clean:run', async (ids) => {
 h('clean:reveal', (p) => { for (const f of lastScan.values()) if (f.some((x) => x.path === p)) { shell.showItemInFolder(p); return true; } return false; });
 h('clean:log', () => { try { return fs.readFileSync(logFile(), 'utf8').trim().split('\n').slice(-200).map((l) => JSON.parse(l)).filter((x) => x.summary).slice(-20); } catch (e) { return []; } });
 
+h('boot:set', async (on) => { const ok = await setBootPopup(!!on); if (ok) writeSettings({ ...readSettings(), bootPopup: !!on }); return ok; });
+h('boot:open', () => { try { require('child_process').spawn(process.execPath, ['--open-startup'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
+h('boot:close', () => { if (popWin && !popWin.isDestroyed()) popWin.close(); else app.quit(); return true; });
+h('startup:suggest', async () => boot.suggest(await startup.list()));
+h('ram:free', () => tools.freeRam());
 h('opt:list', () => optimize.list());
 h('opt:apply', (ids) => optimize.apply(ids, dataDir()));
 h('opt:undoLast', () => optimize.undoLast(dataDir()));
@@ -93,7 +149,7 @@ h('opt:undoAll', () => optimize.undoAll(dataDir()));
 h('opt:undoCount', () => optimize.readUndo(dataDir()).length);
 h('opt:action', (name) => (name === 'trim' ? tools.optimizeDrive(prog) : optimize.actions[name] ? optimize.actions[name]() : { ok: false }));
 
-h('startup:list', () => startup.list());
+h('startup:list', async () => (await startup.list()).filter((e) => e.name !== BOOT_RUN_NAME));
 h('startup:set', (id, en) => startup.setEnabled(id, !!en));
 h('apps:list', () => apps.list());
 h('apps:uninstall', (id) => apps.uninstall(id));
@@ -134,7 +190,7 @@ h('update:install', async () => {
   setTimeout(() => app.quit(), 1500);
   return { ok: true };
 });
-h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u)) { shell.openExternal(u); return true; } return false; });
+h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u) || u === 'https://ko-fi.com/bplussoftware') { shell.openExternal(u); return true; } return false; });
 h('open:logs', () => shell.openPath(dataDir()));
 
 // ---- registry cleaner ----

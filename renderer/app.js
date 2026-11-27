@@ -64,6 +64,13 @@ async function dashboard(m) {
     state.scan = r.items; state.dash = r; draw();
     $('#anBtn') && ($('#anBtn').disabled = false, $('#anBtn').textContent = T('analyze'));
   }
+  async function freeRam() {
+    const b = $('#ramBtn'); b.disabled = true; b.textContent = T('analyzing');
+    const r = await call('ram:free');
+    const res = $('#ramRes'); if (res) res.textContent = r && r.ok ? T('ramDone') + ': ' + fmt(r.freed) + ' (' + r.count + ' ' + T('ramProcs') + '). ' + T('freeRamNote') : (r && r.msg) || T('needsAdmin');
+    b.disabled = false; b.textContent = T('freeRam');
+    const s = await call('sys:info'); if (s && s.mem && state.dash) { state.dash.sys = s; state.sys = s; }
+  }
   function draw() {
     const r = state.dash;
     const col = r.score >= 85 ? 'ok' : r.score >= 60 ? 'wr' : 'bd';
@@ -74,7 +81,9 @@ async function dashboard(m) {
       h('div', { class: 'cards' },
         h('div', { class: 'card' }, h('h3', {}, T('healthScore')), h('div', { class: 'big ' + col }, r.score)),
         h('div', { class: 'card' }, h('h3', {}, T('diskC')), h('div', { class: 'muted' }, fmt(r.sys.disk.total - r.sys.disk.free) + ' ' + T('of') + ' ' + fmt(r.sys.disk.total)), bar(du)),
-        h('div', { class: 'card' }, h('h3', {}, T('memory')), h('div', { class: 'muted' }, fmt(r.sys.mem.used) + ' ' + T('of') + ' ' + fmt(r.sys.mem.total)), bar(mu)),
+        h('div', { class: 'card' }, h('h3', {}, T('memory')), h('div', { class: 'muted' }, fmt(r.sys.mem.used) + ' ' + T('of') + ' ' + fmt(r.sys.mem.total)), bar(mu),
+          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', id: 'ramBtn', onclick: freeRam }, T('freeRam')), h('span', { class: 'muted', style: 'font-size:12px' }, T('ramEvery')),
+            h('select', { onchange: async (e) => { state.boot.settings = await call('settings:set', { ramAuto: +e.target.value }); } }, [0, 5, 10, 30, 60].map((v) => h('option', { value: v, selected: (state.boot.settings.ramAuto || 0) === v }, v ? v + ' ' + T('minShort') : T('toggleOff'))))), h('div', { class: 'muted', id: 'ramRes', style: 'font-size:12px;margin-top:6px' }, T('freeRamNote') + ' ' + T('ramAutoNote'))),
         h('div', { class: 'card' }, h('h3', {}, T('startupApps')), h('div', { class: 'big', style: 'font-size:34px' }, r.startupEnabled), h('div', { class: 'muted' }, T('enabled')))),
       h('div', { class: 'cards', style: 'grid-template-columns:1fr 1fr' },
         h('div', { class: 'card' }, h('h3', {}, T('scanSummary')),
@@ -91,15 +100,15 @@ async function dashboard(m) {
 
 // ---------- Clean / Privacy (shared list) ----------
 function cleanList(groups, container, state2) {
-  const items = state2.items || [];
+  const items = () => state2.items || []; // read live: the list is filled after the scan, not when the page opens
   const sel = state2.sel;
-  const sum = () => items.filter((i) => sel[i.id]).reduce((a, i) => a + i.size, 0);
+  const sum = () => items().filter((i) => sel[i.id]).reduce((a, i) => a + i.size, 0);
   const label = h('b', {});
-  const upd = () => { label.textContent = T('selected') + ': ' + fmt(sum()); btn.disabled = !items.some((i) => sel[i.id]); };
+  const upd = () => { label.textContent = T('selected') + ': ' + fmt(sum()); btn.disabled = !items().some((i) => sel[i.id]); };
   const btn = h('button', { onclick: async () => {
-    const ids = items.filter((i) => sel[i.id]).map((i) => i.id);
+    const ids = items().filter((i) => sel[i.id]).map((i) => i.id);
     const notes = [];
-    if (ids.some((id) => items.find((i) => i.id === id).safety === 'review' && id !== 'recycle')) notes.push(T('trashNote'));
+    if (ids.some((id) => items().find((i) => i.id === id).safety === 'review' && id !== 'recycle')) notes.push(T('trashNote'));
     if (ids.includes('recycle')) notes.push(T('recycleNote'));
     if (!(await confirmBox(T('confirmClean') + ' (' + fmt(sum()) + ')', notes))) return;
     btn.disabled = true; btn.textContent = T('analyzing');
@@ -111,7 +120,7 @@ function cleanList(groups, container, state2) {
     container.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
     const r = await call('clean:scan', groups);
     if (r.error) { container.replaceChildren(h('p', { class: 'bd' }, r.error)); return; }
-    state2.items = r; for (const i of r) if (sel[i.id] == null) sel[i.id] = i.safety === 'safe' && i.size + i.count > 0;
+    btn.textContent = T('cleanSelected'); state2.items = r; for (const i of r) if (sel[i.id] == null) sel[i.id] = i.safety === 'safe' && i.size + i.count > 0;
     draw();
   }
   function draw() {
@@ -202,11 +211,30 @@ async function optimize(m) {
 }
 
 // ---------- Startup ----------
+let undo = null;
 async function startup(m) {
   m.append(h('h1', {}, T('startupTitle')), h('p', { class: 'sub' }, T('startupSub')));
   const l = await call('startup:list');
   if (l.error || !Array.isArray(l)) { m.append(h('p', { class: 'bd' }, l.error || T('none'))); return; }
   if (!l.length) m.append(h('p', { class: 'muted' }, T('none')));
+  const sg = await call('startup:suggest');
+  if (Array.isArray(sg) && sg.length) {
+    const pick = {}; sg.forEach((e) => { pick[e.id] = true; });
+    let done = [];
+    const msg = h('span', { class: 'muted' });
+    const card = h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('sugTitle')), h('p', { class: 'muted' }, T('sugNote')),
+      ...sg.map((e) => h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: true, onchange: (ev) => { pick[e.id] = ev.target.checked; } }), e.name)),
+      h('div', { class: 'row', style: 'margin-top:10px' },
+        h('button', { onclick: async () => {
+          const ids = sg.filter((e) => pick[e.id]).map((e) => e.id); if (!ids.length) return;
+          if (!(await confirmBox(T('sugConfirm') + ' (' + ids.length + ')', sg.filter((e) => pick[e.id]).map((e) => e.name)))) return;
+          done = []; for (const id of ids) { const ok = await call('startup:set', id, false); if (ok && !ok.error) done.push(id); }
+          state.dash = null; msg.textContent = T('sugDone') + ': ' + done.length + (done.length < ids.length ? ' (' + T('needsAdmin') + ')' : '');
+          if (done.length) { undo.hidden = false; }
+        } }, T('sugApply')),
+        (() => { var u = h('button', { class: 'sec', hidden: true, onclick: async () => { for (const id of done) await call('startup:set', id, true); done = []; u.hidden = true; state.dash = null; msg.textContent = T('sugUndone'); setTimeout(() => go('startup'), 600); } }, T('sugUndo')); undo = u; return u; })(), msg));
+    m.append(card);
+  }
   m.append(h('div', { class: 'list' }, l.sort((a, b) => a.name.localeCompare(b.name)).map((e) => {
     const cb = h('input', { type: 'checkbox', checked: e.enabled, onchange: async (ev) => { const ok = await call('startup:set', e.id, ev.target.checked); if (!ok || ok.error) { toast(T('needsAdmin')); ev.target.checked = !ev.target.checked; } else state.dash = null; } });
     return h('div', { class: 'item' }, h('label', { class: 'sw' }, cb, h('s')), h('div', { class: 't' }, h('b', {}, e.name), h('span', {}, e.command)), h('span', { class: 'tag admin' }, e.source));
@@ -216,17 +244,48 @@ async function startup(m) {
 // ---------- Apps ----------
 async function apps(m) {
   m.append(h('h1', {}, T('appsTitle')), h('p', { class: 'sub' }, T('appsSub')));
-  const l = await call('apps:list');
+  let l = await call('apps:list');
+  if (!Array.isArray(l)) l = [];
+  const key = (a) => a.name + '|' + a.version;
+  const pending = new Set(); // programs whose uninstaller was started, waiting for them to leave the list
   const q = h('input', { type: 'text', placeholder: T('search') });
   const out = h('div', { class: 'list' });
+  let busy = false, alive = true, timer = null;
+  async function reload(silent) {
+    if (busy) return; busy = true;
+    try {
+      const n = await call('apps:list');
+      if (!alive || !Array.isArray(n)) return;
+      const keys = new Set(n.map(key));
+      const gone = [...pending].filter((k) => !keys.has(k));
+      gone.forEach((k) => pending.delete(k));
+      l = n; draw();
+      if (gone.length && !silent) toast(T('uninstalled'));
+    } finally { busy = false; }
+  }
+  function poll() {
+    clearInterval(timer);
+    let n = 0;
+    timer = setInterval(async () => {
+      if (!alive || !document.body.contains(out) || !pending.size || ++n > 150) { clearInterval(timer); pending.clear(); if (alive) draw(); return; }
+      await reload();
+    }, 4000);
+  }
   function draw() {
-    const f = (Array.isArray(l) ? l : []).filter((a) => a.name.toLowerCase().includes(q.value.toLowerCase()));
-    out.replaceChildren(...f.map((a) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  '))),
-      h('span', { class: 'sz' }, a.sizeKB ? fmt(a.sizeKB * 1024) : ''),
-      h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?')) { await call('apps:uninstall', a.id); state.dash = null; } } }, T('uninstall')))));
+    const f = l.filter((a) => a.name.toLowerCase().includes(q.value.toLowerCase()));
+    out.replaceChildren(...f.map((a) => {
+      const wait = pending.has(key(a));
+      return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  '))),
+        h('span', { class: 'sz' }, a.sizeKB ? fmt(a.sizeKB * 1024) : ''),
+        wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
+          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?')) { await call('apps:uninstall', a.id); state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
+    }));
     if (!f.length) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
   }
-  q.addEventListener('input', draw); m.append(q, out); draw();
+  window.addEventListener('focus', () => { if (alive && document.body.contains(out)) reload(true); });
+  new MutationObserver((_, ob) => { if (!document.body.contains(out)) { alive = false; clearInterval(timer); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+  q.addEventListener('input', draw);
+  m.append(h('div', { class: 'row' }, q, h('button', { class: 'sec', onclick: () => reload(true) }, T('refresh'))), out); draw();
 }
 
 // ---------- Big files ----------
@@ -296,10 +355,15 @@ async function settings(m) {
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.autoCheck, onchange: (e) => set({ autoCheck: e.target.checked }) }), T('autoCheck')),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.includePre, onchange: (e) => set({ includePre: e.target.checked }) }), T('includePre')),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: check }, T('checkNow'))), stat, prog, upd),
-    h('div', { class: 'card' }, h('h3', {}, T('about')), h('p', {}, 'B+ Windows Tweaks ' + state.boot.version + '  |  Bplus Software'), h('p', { class: 'muted' }, T('developedBy') + ' Basem Helmy (أبو عمر)  |  basem.sadoun@gmail.com'),
-      h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software/Bplus-windows-tweaks') }, 'GitHub'), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')))));
+    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('bootTitle')),
+      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!s.bootPopup, onchange: async (e) => { const ok = await call('boot:set', e.target.checked); if (ok === true) state.boot.settings.bootPopup = e.target.checked; else { e.target.checked = !e.target.checked; toast('Failed'); } } }), T('bootOpt')),
+      h('p', { class: 'muted', style: 'font-size:12px' }, T('bootNote'))),
+    h('div', { class: 'card' }, h('h3', {}, T('about')), h('p', {}, 'B+ Windows Tweaks ' + state.boot.version + '  |  Bplus Software'), h('p', { class: 'muted' }, T('developedBy') + ' Basem Helmy (أبو عمر)  |  basem.sadoun@gmail.com'), h('p', { class: 'muted' }, T('fatherPrayer')),
+      h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software/Bplus-windows-tweaks') }, 'GitHub'), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://ko-fi.com/bplussoftware') }, T('support')))));
 }
 
+window.api.on('nav', (p) => { if (pages.includes(p)) go(p); });
+window.api.on('ram:auto', (r) => { const res = $('#ramRes'); if (res) res.textContent = T('ramDone') + ': ' + fmt(r.freed) + ' (' + r.count + ' ' + T('ramProcs') + '), ' + new Date().toLocaleTimeString(); });
 (async function init() {
   state.boot = await call('app:boot');
   applyLang(); renderNav(); renderPage();
