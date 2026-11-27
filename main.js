@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, nativeImage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -19,7 +19,7 @@ const msapps = require('./lib/msapps');
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
 const logFile = () => path.join(dataDir(), 'clean-log.jsonl');
-const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true, ramAuto: 0, bootPopup: false, bootLast: 0 };
+const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true, ramAuto: 0, bootPopup: false, bootLast: 0, tray: false, trayStart: false, trayAsked: false };
 function readSettings() { try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch (e) { return { ...defaults }; } }
 function writeSettings(s) { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 1)); }
 function logLine(o) { try { fs.appendFileSync(logFile(), JSON.stringify(o) + '\n'); } catch (e) {} }
@@ -34,7 +34,7 @@ const send = (ch, d) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webCont
 app.setAppUserModelId('com.bplussoftware.windowstweaks');
 const POPUP = process.argv.includes('--boot-popup');
 if (!POPUP && !app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', (_e, argv) => { if (mainWin) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); if ((argv || []).includes('--open-startup')) send('nav', 'startup'); } });
+app.on('second-instance', (_e, argv) => { if (mainWin) { if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); if ((argv || []).includes('--open-startup')) send('nav', 'startup'); } });
 
 async function autoClean() {
   const { items, store } = await cleaner.scan(['clean']);
@@ -43,13 +43,49 @@ async function autoClean() {
   logLine({ t: Date.now(), auto: true, summary: { freed: r.freed, deleted: r.deleted, skipped: r.skipped } });
 }
 
+// ---- Optional tray mode: off by default, asked once on the first close ----
+let quitting = false, tray = null;
+app.on('before-quit', () => { quitting = true; });
+const TL = {
+  ar: { open: 'فتح B+ Windows Tweaks', ram: 'تحسين الذاكرة', exit: 'خروج', tip: 'B+ Windows Tweaks', q: 'هل تريد إبقاء البرنامج يعمل بجانب الساعة؟', d: 'إذا أبقيته فسيستمر في الخلفية (يعمل التحسين التلقائي للذاكرة) ويمكنك إغلاقه من الأيقونة الموجودة بجانب الساعة. يمكنك تغيير ذلك من الإعدادات.', keep: 'إبقاؤه بجانب الساعة', quit: 'إغلاقه' },
+  en: { open: 'Open B+ Windows Tweaks', ram: 'Free RAM', exit: 'Exit', tip: 'B+ Windows Tweaks', q: 'Keep running next to the clock?', d: 'If you keep it, it stays in the background (automatic RAM optimize works) and you can quit from the icon next to the clock. You can change this in Settings.', keep: 'Keep in tray', quit: 'Quit' }
+};
+const tl = () => { const l = readSettings().lang; return TL[(l === 'auto' ? (/^ar/i.test(app.getLocale()) ? 'ar' : 'en') : l) === 'ar' ? 'ar' : 'en']; };
+function showMain() { if (!mainWin || mainWin.isDestroyed()) { createWindow(); return; } if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
+function ensureTray(on) {
+  if (!on) { if (tray) { tray.destroy(); tray = null; } return; }
+  if (tray || !win.isWin) return;
+  try {
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.ico')));
+    const build = () => { const t = tl(); tray.setToolTip(t.tip); tray.setContextMenu(Menu.buildFromTemplate([
+      { label: t.open, click: showMain },
+      { label: t.ram, click: async () => { try { const r = await tools.freeRam(); if (r && r.ok) send('ram:auto', r); } catch (e) {} } },
+      { type: 'separator' }, { label: t.exit, click: () => { quitting = true; app.quit(); } }])); };
+    build(); tray.on('click', showMain); tray.on('double-click', showMain);
+  } catch (e) { tray = null; }
+}
+async function askTray() {
+  const t = tl();
+  const r = await dialog.showMessageBox(mainWin, { type: 'question', buttons: [t.keep, t.quit], defaultId: 0, cancelId: 1, message: t.q, detail: t.d, noLink: true });
+  const keep = r.response === 0;
+  writeSettings({ ...readSettings(), tray: keep, trayAsked: true });
+  if (keep) { ensureTray(true); mainWin.hide(); } else { quitting = true; app.quit(); }
+}
+const TRAY_RUN_NAME = 'BplusWindowsTweaksTray';
+async function setTrayStart(on) {
+  if (!win.isWin) return false;
+  if (on) return win.regSet(BOOT_RUN_KEY, TRAY_RUN_NAME, 'REG_SZ', '"' + process.execPath + '" --tray');
+  await win.regDelete(BOOT_RUN_KEY, TRAY_RUN_NAME); return true;
+}
+
 function createWindow() {
   mainWin = new BrowserWindow({
-    width: 1120, height: 720, minWidth: 900, minHeight: 600, backgroundColor: '#181a1f', title: 'B+ Windows Tweaks',
+    show: !process.argv.includes('--tray'), width: 1120, height: 720, minWidth: 900, minHeight: 600, backgroundColor: '#181a1f', title: 'B+ Windows Tweaks',
     icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   mainWin.setMenu(null);
+  mainWin.on('close', (e) => { if (quitting || POPUP) return; if (!readSettings().tray) { if (!readSettings().trayAsked) { e.preventDefault(); askTray(); } return; } e.preventDefault(); mainWin.hide(); });
   mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWin.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\/github\.com\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   mainWin.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -89,9 +125,10 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--auto-clean')) { try { await autoClean(); } catch (e) {} app.quit(); return; }
   if (POPUP) { runBootPopup(); return; }
   createWindow();
+  if (readSettings().tray) ensureTray(true);
   startRamTimer();
 });
-app.on('window-all-closed', () => { if (!POPUP) app.quit(); });
+app.on('window-all-closed', () => { if (!POPUP && !(readSettings().tray && !quitting)) app.quit(); });
 
 const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...a) => { try { return await fn(...a); } catch (err) { return { error: String((err && err.message) || err) }; } });
 
@@ -103,7 +140,7 @@ h('settings:set', (s) => {
   if ('ramAuto' in patch) startRamTimer();
   return cur;
 });
-// Optional automatic RAM optimize: only while the app is open (it has no tray), off by default.
+// Optional automatic RAM optimize: runs while the app is running (window open or kept in the tray), off by default.
 let ramTimer = null, ramBusy = false;
 function startRamTimer() {
   if (ramTimer) clearInterval(ramTimer); ramTimer = null;
@@ -139,6 +176,13 @@ h('clean:run', async (ids) => {
 h('clean:reveal', (p) => { for (const f of lastScan.values()) if (f.some((x) => x.path === p)) { shell.showItemInFolder(p); return true; } return false; });
 h('clean:log', () => { try { return fs.readFileSync(logFile(), 'utf8').trim().split('\n').slice(-200).map((l) => JSON.parse(l)).filter((x) => x.summary).slice(-20); } catch (e) { return []; } });
 
+h('tray:set', async (o) => {
+  const cur = readSettings(); const next = { ...cur, trayAsked: true };
+  if ('tray' in o) next.tray = !!o.tray;
+  if ('trayStart' in o) { const ok = await setTrayStart(!!o.trayStart && next.tray); if (!ok && o.trayStart) return { ok: false }; next.trayStart = !!o.trayStart && next.tray; }
+  if (!next.tray) { next.trayStart = false; await setTrayStart(false); }
+  writeSettings(next); ensureTray(next.tray); return { ok: true, settings: next };
+});
 h('boot:set', async (on) => { const ok = await setBootPopup(!!on); if (ok) writeSettings({ ...readSettings(), bootPopup: !!on }); return ok; });
 h('boot:open', () => { try { require('child_process').spawn(process.execPath, ['--open-startup'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
 h('boot:close', () => { if (popWin && !popWin.isDestroyed()) popWin.close(); else app.quit(); return true; });

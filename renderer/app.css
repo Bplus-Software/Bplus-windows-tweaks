@@ -110,5 +110,5 @@ body.light #nav .grp{color:#556}
 .rec:last-child{border-bottom:0}
 @media(max-width:900px){.dgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.dgrid .span2{grid-column:span 2}}
 .dgrid button{white-space:nowrap}
-.dgrid .kv select{min-width:0}
+.dgrid .kv select{min-width:84px}
 .dgrid .kv b{white-space:nowrap}

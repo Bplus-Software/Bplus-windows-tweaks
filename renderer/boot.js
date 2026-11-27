@@ -3,7 +3,7 @@ const q = new URLSearchParams(location.search);
 const ar = q.get('lang') === 'ar';
 document.documentElement.dir = ar ? 'rtl' : 'ltr';
 const secs = +q.get('secs') || 0, n = +q.get('n') || 0, names = q.get('names') || '', prev = q.get('prev') === '1';
-const tx = ar ? { opened: 'الجهاز فتح في', last: 'آخر مرة الجهاز فتح في', sec: 'ثانية', fast: 'سريع', mid: 'متوسط', slow: 'بطيء', gone: 'يختفي بعد', s: 'ث', slowP: 'برامج بتبطّأ الفتح', opt: 'حسّن البرامج', close: 'إغلاق' }
+const tx = ar ? { opened: 'استغرق تشغيل الجهاز', last: 'استغرق آخر تشغيل للجهاز', sec: 'ثانية', fast: 'سريع', mid: 'متوسط', slow: 'بطيء', gone: 'يختفي بعد', s: 'ث', slowP: 'برامج تُبطئ التشغيل', opt: 'تحسين البرامج', close: 'إغلاق' }
   : { opened: 'Your PC started in', last: 'Last time your PC started in', sec: 'sec', fast: 'Fast', mid: 'Medium', slow: 'Slow', gone: 'Hides in', s: 's', slowP: 'programs slow down startup', opt: 'Optimize programs', close: 'Close' };
 const cls = secs < 30 ? 'fast' : secs <= 60 ? 'mid2' : 'slow', word = secs < 30 ? tx.fast : secs <= 60 ? tx.mid : tx.slow, col = secs < 30 ? '#4ade80' : secs <= 60 ? '#fbbf24' : '#f87171';
 const ang = Math.PI * (1 - Math.min(secs, 90) / 90), cx = 55, cy = 62, r = 45;

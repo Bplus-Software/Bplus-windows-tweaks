@@ -21,7 +21,11 @@ function confirmBox(text, extra = []) {
     $('#modal').hidden = false;
   });
 }
-const call = (ch, ...a) => window.api.invoke(ch, ...a);
+// Engine messages come from the main process in English; show them in the UI language.
+const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mBadLetter'], [/^Could not free memory$/, 'mRamFail'], [/^Could not read the drive status.*$/, 'mReadFail'], [/^Already running$/, 'mRunning'], [/^Scheduled for the next restart$/, 'badScheduled'], [/^DNS cache flushed$/, 'mDns'], [/^Windows finished \(exit 0\)$/, 'mWinOk'], [/^Windows reported an error \(exit (\d+)\)$/, 'mWinErr'], [/^Creating a restore point\.\.\.$/, 'mRestorePt'], [/^Scanning folders: (\d+) files$/, 'mScan'], [/^1\/3 Flushing DNS cache$/, 'mNet1'], [/^2\/3 Resetting Winsock$/, 'mNet2'], [/^3\/3 Resetting TCP\/IP$/, 'mNet3'], [/^Done$/, 'mDone'], [/^Measuring fragmentation\.\.\.$/, 'mMeasure'], [/^Starting\.\.\.?.*$/, 'jobStarting']];
+function M(s) { if (typeof s !== 'string') return s; for (const [re, k] of MSG) { const m = s.match(re); if (m) return T(k).replace('{n}', m[1] || ''); } return s; }
+function tmsg(r) { if (r && typeof r === 'object') { if (Array.isArray(r)) r.forEach(tmsg); else if (typeof r.msg === 'string') r.msg = M(r.msg); } return r; }
+const call = (ch, ...a) => window.api.invoke(ch, ...a).then(tmsg);
 const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['restore', 'settings']]];
 const pages = groups.flatMap((g) => g[1]);
 const navName = (p) => T('nav_' + p);
@@ -128,8 +132,8 @@ async function dashboard(m) {
   setTimeout(() => showDrive().then(() => { drawRecs(); }), 300);
   async function showTemp() {
     const t = await call('cpu:temp'); const v = $('#tempVal'), n = $('#tempNote'); if (!v) return;
-    if (t && t.ok) { v.textContent = '\u200E' + t.c + ' \u00B0C'; v.className = 'big ' + (t.c < 70 ? 'ok' : t.c < 85 ? 'wr' : 'bd'); n.textContent = T('tempNote'); }
-    else { v.textContent = T('tempNA'); v.style.fontSize = '22px'; n.textContent = T('tempNAnote'); }
+    if (t && t.ok) { v.textContent = '\u200E' + t.c + ' \u00B0C'; v.className = 'big sm ' + (t.c < 70 ? 'ok' : t.c < 85 ? 'wr' : 'bd'); n.textContent = t.src === 'hwinfo' ? T('tempSrcHw') : t.src === 'coretemp' ? T('tempSrcCt') : T('tempNote'); }
+    else { v.textContent = T('tempNA'); v.style.fontSize = '22px'; n.textContent = (t && t.hint === 'hwinfo-off' ? T('tempHintHw') : t && t.hint === 'coretemp-off' ? T('tempHintCt') : T('tempNAnote')); }
   }
   setTimeout(showTemp, 600);
 }
@@ -233,12 +237,12 @@ async function optimize(m) {
           const ids = list.filter((t) => state.optSel[t.id] && !t.applied).map((t) => t.id); if (!ids.length) return;
           if (!(await confirmBox(T('applySel') + ' (' + ids.length + ')?'))) return;
           const r = await call('opt:apply', ids);
-          const bad = (r || []).filter((x) => !x.ok).length; toast(bad ? bad + ' failed (admin needed or not supported on this PC)' : 'OK');
+          const bad = (r || []).filter((x) => !x.ok).length; toast(bad ? bad + ' ' + T('mFailedN') : T('ok'));
           state.optSel = {}; state.dash = null; go('optimize');
         } }, T('applySel')),
         h('button', { class: 'sec', onclick: async () => { const r = await call('opt:undoLast'); toast(r.none ? T('none') : 'OK'); state.dash = null; go('optimize'); } }, T('undoLast'))),
       h('div', { class: 'list', style: 'margin-top:20px' }, ['trim', 'dns'].map((a) => {
-        const b = h('button', { class: 'sec', onclick: async () => { b.disabled = true; const r = await runJob(T('a_' + a), () => call('opt:action', a)); if (r) toast(r.msg || (r.ok ? 'OK' : 'Failed'), 9000); b.disabled = false; } }, T('run'));
+        const b = h('button', { class: 'sec', onclick: async () => { b.disabled = true; const r = await runJob(T('a_' + a), () => call('opt:action', a)); if (r) toast(r.msg || (r.ok ? T('ok') : T('failed')), 9000); b.disabled = false; } }, T('run'));
         return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, T('a_' + a))), b);
       })));
   }
@@ -340,7 +344,7 @@ async function disk(m) {
     const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ' + fmt(shown.reduce((x, f) => x + f.size, 0)));
     out.replaceChildren(tot, ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
       h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
-      h('button', { class: 'danger', onclick: async (e) => { if (await confirmBox(T('toBin') + '?', [f.path])) { const ok = await call('disk:trash', f.path); if (ok === true) e.target.closest('.item').remove(); else toast('Failed'); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
+      h('button', { class: 'danger', onclick: async (e) => { if (await confirmBox(T('toBin') + '?', [f.path])) { const ok = await call('disk:trash', f.path); if (ok === true) e.target.closest('.item').remove(); else toast(T('failed')); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
   }
   let bigKind = '';
   const kindSel = h('select', { onchange: (e) => { bigKind = e.target.value; go2(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v }, t)));
@@ -367,7 +371,7 @@ async function restore(m) {
   m.append(h('h3', { style: 'margin-top:20px' }, T('lastCleans')), h('div', { class: 'list' }, (Array.isArray(logs) && logs.length ? logs.slice().reverse() : []).map((l) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, new Date(l.t).toLocaleString()), h('span', {}, (l.auto ? 'Auto  |  ' : '') + l.summary.deleted + ' ' + T('files') + ', ' + l.summary.skipped + ' ' + T('skipped'))), h('span', { class: 'sz' }, fmt(l.summary.freed))))));
   const on = await call('sched:status');
   m.append(h('h3', { style: 'margin-top:20px' }, T('schedTitle')), h('p', { class: 'sub' }, T('schedSub')), h('div', { class: 'row' },
-    h('button', { onclick: async () => { const ok = await call('sched:set', true); toast(ok === true ? 'OK' : T('needsAdmin')); go('restore'); } }, T('schedOn')),
+    h('button', { onclick: async () => { const ok = await call('sched:set', true); toast(ok === true ? T('ok') : T('needsAdmin')); go('restore'); } }, T('schedOn')),
     h('button', { class: 'sec', onclick: async () => { await call('sched:set', false); go('restore'); } }, T('schedOff')),
     h('span', { class: on === true ? 'ok' : 'muted' }, on === true ? T('toggleOn') : T('toggleOff'))));
 }
@@ -398,8 +402,14 @@ async function settings(m) {
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.autoCheck, onchange: (e) => set({ autoCheck: e.target.checked }) }), T('autoCheck')),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.includePre, onchange: (e) => set({ includePre: e.target.checked }) }), T('includePre')),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: check }, T('checkNow'))), stat, prog, upd),
+    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('trayTitle')),
+      (() => { const st = h('input', { type: 'checkbox', checked: !!s.trayStart, disabled: !s.tray });
+        const kp = h('input', { type: 'checkbox', checked: !!s.tray, onchange: async (e) => { const r = await call('tray:set', { tray: e.target.checked }); if (r && r.ok) { Object.assign(state.boot.settings, r.settings); st.disabled = !r.settings.tray; st.checked = !!r.settings.trayStart; } else { e.target.checked = !e.target.checked; toast(T('failed')); } } });
+        st.onchange = async (e) => { const r = await call('tray:set', { trayStart: e.target.checked }); if (r && r.ok) Object.assign(state.boot.settings, r.settings); else { e.target.checked = !e.target.checked; toast(T('failed')); } };
+        return h('div', {}, h('label', { class: 'row' }, kp, T('trayKeep')), h('label', { class: 'row' }, st, T('trayStart'))); })(),
+      h('p', { class: 'muted', style: 'font-size:12px' }, T('trayNote'))),
     h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('bootTitle')),
-      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!s.bootPopup, onchange: async (e) => { const ok = await call('boot:set', e.target.checked); if (ok === true) state.boot.settings.bootPopup = e.target.checked; else { e.target.checked = !e.target.checked; toast('Failed'); } } }), T('bootOpt')),
+      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!s.bootPopup, onchange: async (e) => { const ok = await call('boot:set', e.target.checked); if (ok === true) state.boot.settings.bootPopup = e.target.checked; else { e.target.checked = !e.target.checked; toast(T('failed')); } } }), T('bootOpt')),
       h('p', { class: 'muted', style: 'font-size:12px' }, T('bootNote'))),
     h('div', { class: 'card' }, h('h3', {}, T('about')), h('p', {}, 'B+ Windows Tweaks ' + state.boot.version + '  |  Bplus Software'), h('p', { class: 'muted' }, T('developedBy') + ' Basem Helmy (أبو عمر)  |  basem.sadoun@gmail.com'), h('p', { class: 'muted' }, T('fatherPrayer')),
       h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software/Bplus-windows-tweaks') }, 'GitHub'), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://ko-fi.com/bplussoftware') }, T('support')))));

@@ -78,6 +78,7 @@ Section "Uninstall"
   nsExec::Exec 'taskkill /F /IM "${EXE}"'
   nsExec::Exec 'schtasks /Delete /TN "B+ Windows Tweaks Auto Clean" /F'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BplusWindowsTweaksBootPopup"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BplusWindowsTweaksTray"
   Sleep 500
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\Bplus Software\${APPNAME}.lnk"

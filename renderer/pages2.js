@@ -3,7 +3,7 @@
 // Shows what a long task is doing right now: title, current step text, progress bar (or moving bar when unknown), elapsed time.
 let jobActive = false;
 async function runJob(title, fn) {
-  const report = (pr) => { if (pr.text) txt.textContent = pr.text + (pr.pct != null ? '  ' + Math.round(pr.pct * 100) + '%' : ''); if (pr.pct != null) { bar.classList.remove('ind'); bar.firstChild.style.width = Math.round(pr.pct * 100) + '%'; } };
+  const report = (pr) => { if (pr.text) txt.textContent = M(pr.text) + (pr.pct != null ? '  ' + Math.round(pr.pct * 100) + '%' : ''); if (pr.pct != null) { bar.classList.remove('ind'); bar.firstChild.style.width = Math.round(pr.pct * 100) + '%'; } };
   if (jobActive) { toast(T('jobBusy')); return null; }
   jobActive = true;
   const el = $('#job'); const t0 = Date.now();
