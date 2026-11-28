@@ -13,6 +13,7 @@ const updater = require('./lib/updater');
 const registry = require('./lib/registry');
 const tools = require('./lib/tools');
 const pawnio = require('./lib/pawnio');
+const netdiag = require('./lib/netdiag');
 const boot = require('./lib/boot');
 const devinfo = require('./lib/devinfo');
 const msapps = require('./lib/msapps');
@@ -126,6 +127,7 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--auto-clean')) { try { await autoClean(); } catch (e) {} app.quit(); return; }
   if (POPUP) { runBootPopup(); return; }
   createWindow();
+  setTimeout(() => { tools.cpuTempFast().catch(() => {}); }, 1500); // warm up the temperature reader so the dashboard shows a number quickly
   if (readSettings().tray) ensureTray(true);
   startRamTimer();
 });
@@ -188,7 +190,7 @@ h('boot:set', async (on) => { const ok = await setBootPopup(!!on); if (ok) write
 h('boot:open', () => { try { require('child_process').spawn(process.execPath, ['--open-startup'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
 h('boot:close', () => { if (popWin && !popWin.isDestroyed()) popWin.close(); else app.quit(); return true; });
 h('startup:suggest', async () => boot.suggest(await startup.list()));
-h('cpu:temp', (o) => (o && o.live ? tools.cpuTempLive() : tools.cpuTemp()));
+h('cpu:temp', (o) => (o && o.live ? tools.cpuTempFast() : tools.cpuTemp()));
 h('cpu:stop', () => { pawnio.stopSession(); return true; });
 h('pio:status', async () => { const s = await pawnio.status(); return { installed: s.installed, version: s.version || '' }; });
 h('pio:install', async () => { const r = await pawnio.install((p) => send('pio:progress', p)); return r; });
@@ -255,7 +257,7 @@ h('update:install', async () => {
   setTimeout(() => app.quit(), 1500);
   return { ok: true };
 });
-h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u) || u === 'https://ko-fi.com/bplussoftware') { shell.openExternal(u); return true; } return false; });
+h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u) || ['https://www.facebook.com/share/1Dc1WUNHUF/', 'https://youtube.com/@basem.sadoun', 'mailto:basem.sadoun@gmail.com'].includes(u)) { shell.openExternal(u); return true; } return false; });
 h('open:logs', () => shell.openPath(dataDir()));
 
 // ---- registry cleaner ----
@@ -296,6 +298,9 @@ h('health:list', (force) => cached('health', () => tools.diskHealth(), !!force))
 h('net:info', () => tools.netInfo());
 h('net:dns', (p) => tools.dnsSet(dataDir(), String(p)));
 h('net:reset', () => tools.netReset(prog));
+h('net:flush', () => tools.dnsFlush());
+h('net:diag', () => netdiag.run((p) => send('net:progress', p)));
+h('net:diagStop', () => netdiag.abort());
 let mapRoots = new Set();
 h('map:scan', async (dir) => { const r = await tools.diskMap(String(dir || 'C:\\')); if (r.items) r.items.forEach((i) => mapRoots.add(i.path)); return r; });
 h('map:reveal', (p) => { if (mapRoots.has(p)) { shell.openPath(p); return true; } return false; });

@@ -200,7 +200,8 @@ async function dashboard(m) {
     };
     tick();
   }
-  setTimeout(startTemp, 600);
+  { const v0 = $('#tempVal'); if (v0) { v0.textContent = T('tempReading'); v0.style.fontSize = '22px'; } }
+  setTimeout(startTemp, 0);
 }
 
 // ---------- Clean / Privacy (shared list) ----------
@@ -478,7 +479,11 @@ async function settings(m) {
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!s.bootPopup, onchange: async (e) => { const ok = await call('boot:set', e.target.checked); if (ok === true) state.boot.settings.bootPopup = e.target.checked; else { e.target.checked = !e.target.checked; toast(T('failed')); } } }), T('bootOpt')),
       h('p', { class: 'muted', style: 'font-size:12px' }, T('bootNote'))),
     h('div', { class: 'card' }, h('h3', {}, T('about')), h('p', {}, 'B+ Windows Tweaks ' + state.boot.version + '  |  Bplus Software'), h('p', { class: 'muted' }, T('developedBy') + ' Basem Helmy (أبو عمر)  |  basem.sadoun@gmail.com'), h('p', { class: 'muted' }, T('fatherPrayer')),
-      h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software/Bplus-windows-tweaks') }, 'GitHub'), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://ko-fi.com/bplussoftware') }, T('support')))));
+      h('h3', { style: 'margin:16px 0 8px;font-size:14px' }, T('myApps')),
+      h('div', { class: 'apps-list' }, [['B+ Media Player', 'appMedia', ['win', 'and']], ['B+ Offline Share', 'appShare', ['and', 'win']], ['B+ Windows Tweaks', 'appTweaks', ['win']], ['B+ CAD Tools', 'appCad', ['win']]].map(([n, d, ps]) =>
+        h('div', { class: 'app-row' }, h('div', {}, h('b', {}, n), h('div', { class: 'muted', style: 'font-size:12px' }, T(d))), h('div', { class: 'chips' }, ps.map((p) => h('span', { class: 'chip' }, T('plat_' + p))))))),
+      h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'mailto:basem.sadoun@gmail.com') }, T('contactMail')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://www.facebook.com/share/1Dc1WUNHUF/') }, T('facebookPage')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://youtube.com/@basem.sadoun') }, T('youtubeCh'))),
+      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software/Bplus-windows-tweaks') }, 'GitHub'), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')))));
 }
 
 window.api.on('nav', (p) => { if (pages.includes(p)) go(p); });

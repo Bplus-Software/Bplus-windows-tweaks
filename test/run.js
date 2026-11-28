@@ -98,5 +98,7 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
     assert.deepStrictEqual(await pio.status(), { installed: false }, 'not installed off Windows');
     assert.strictEqual((await pio.readTemp()).ok, false);
   }
+  { const nd = require('../lib/netdiag'); assert.strictEqual(nd.pingStats({ sent: 10, lost: 10, times: [] }).loss, 100); const j = nd.judge({ adapter: { up: true, wifi: 30, dns: ['1.2.3.4'] }, gw: { stats: { loss: 0, avg: 3 } }, net: { stats: { loss: 0, avg: 20 } }, dns: [{ server: '1.2.3.4', ms: 400, current: true }], ping: 20, speed: { down: 50 } }); assert.ok(j.rec.cloudflare && j.rec.flush && !j.rec.reset); assert.ok(j.findings.find((f) => f.k === 'wifi' && f.l === 'bd')); const r = await nd.run(); assert.strictEqual(r.ok, false, 'not Windows'); }
+  { const I = JSON.parse(JSON.stringify((() => { const w = {}; new Function('window', fs.readFileSync(path.join(__dirname, '../renderer/i18n.js'), 'utf8'))(w); return w.I18N; })())); const ks = [...fs.readFileSync(path.join(__dirname, '../lib/netdiag.js'), 'utf8').matchAll(/k: '(\w+)'/g)].map((m) => m[1]); for (const k of new Set(ks)) assert.ok(I.ar['nd_' + k + '_ok'] || I.ar['nd_' + k + '_bd'], 'text for ' + k); for (const k of Object.keys(I.en).filter((x) => /^nd/.test(x))) assert.ok(I.ar[k], 'ar ' + k); }
 console.log('ALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

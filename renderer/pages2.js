@@ -250,6 +250,7 @@ async function networkPage(m) {
   const info = h('div', {}); m.append(info);
   async function load() { const l = await call('net:info'); info.replaceChildren(...(Array.isArray(l) && l.length ? l.map((a) => item(a.name, 'DNS: ' + (a.dns.join(', ') || 'auto'))) : [h('p', { class: 'muted' }, T('none'))])); }
   load();
+  netDiagSection(m, load);
   m.append(h('h3', { style: 'margin-top:18px' }, 'DNS'), h('div', { class: 'row' }, ['auto', 'cloudflare', 'google', 'quad9'].map((p) => h('button', { class: p === 'auto' ? 'sec' : '', onclick: async () => {
     if (!(await confirmBox(T('dnsConfirm') + ' ' + T('dns_' + p) + '?'))) return;
     const r = await call('net:dns', p); toast(r && r.ok ? T('undoHint') : T('needsAdmin')); load();
@@ -424,4 +425,55 @@ async function msAppsPage(m) {
       h('div', { class: 'card', style: 'margin-top:8px' }, ...r.edge.filter((e) => !e.harmful).map(lab), ...otherApps.map(appRow))),
     h('div', { class: 'row' }, goBtn, h('button', { class: 'sec', onclick: async () => { const x = await call('opt:undoLast'); toast(x && x.none ? T('none') : T('msUndone')); setTimeout(() => go('msapps'), 800); } }, T('undoLast'))), msg);
   function p0(t) { return h('p', { class: 'muted', style: 'font-size:12px' }, t); }
+}
+
+// ---------- Internet speed test and problem finder (section on the Network page) ----------
+function netDiagSection(m, reloadInfo) {
+  const box = h('div', { class: 'card' }); const out = h('div', {});
+  const LS = 'netHist'; const hist = () => { try { return JSON.parse(localStorage.getItem(LS) || '[]'); } catch (e) { return []; } };
+  const f1 = (x, u) => (x == null ? '-' : '\u200E' + x + (u ? ' ' + u : ''));
+  const stepKeys = ['adapter', 'ping', 'dns', 'speed'];
+  let running = false;
+  const verdict = (x) => {
+    const L = x.l, v = x.v;
+    const k = 'nd_' + x.k + '_' + (L === 'ok' ? 'ok' : L === 'wr' ? 'wr' : 'bd');
+    let s = T(k); if (x.k === 'proxy' && L !== 'ok') s = T(x.proxy ? 'nd_proxy_px' : 'nd_proxy_vpn');
+    return s.replace('{v}', v == null ? '-' : '\u200E' + v).replace('{b}', x.best == null ? '-' : '\u200E' + x.best);
+  };
+  function show(r) {
+    if (!r || !r.ok) { out.replaceChildren(h('p', { class: r && r.error === 'stopped' ? 'muted' : 'bd' }, r && r.error === 'stopped' ? T('ndStopped') : r && r.error === 'Windows only' ? T('ndWinOnly') : T('ndFail'))); return; }
+    const cell = (lab, val, unit) => h('div', { class: 'card', style: 'padding:10px;text-align:center' }, h('div', { class: 'muted', style: 'font-size:12px' }, lab), h('div', { class: 'big sm' }, f1(val, unit)));
+    const sig = r.link === 'wifi' ? T('ndWifi') + ' ' + f1(r.wifi, '%') : T('ndEth');
+    const rec = r.rec || {};
+    out.replaceChildren(
+      h('div', { class: 'dgrid' }, cell(T('ndDown'), r.down, 'Mbps'), cell(T('ndUp'), r.up, 'Mbps'), cell(T('ndPing'), r.ping, 'ms'), cell(T('ndJitter'), r.jitter, 'ms'), cell(T('ndLoss'), r.loss, '%'), cell(T('ndLink'), sig)),
+      h('h3', { style: 'margin-top:14px' }, T('ndDiag')),
+      h('div', { class: 'list' }, r.findings.map((x) => h('div', { class: 'item' }, h('span', { class: x.l }, x.l === 'ok' ? '\u2713' : x.l === 'wr' ? '!' : '\u2717'), h('div', { class: 't' }, h('span', {}, verdict(x)))))),
+      h('p', { class: 'muted', style: 'font-size:12px' }, T('ndUsed').replace('{n}', r.mb)),
+      h('h3', { style: 'margin-top:14px' }, T('ndFix')), h('p', { class: 'muted' }, T('ndFixNote')),
+      h('div', { class: 'row' },
+        h('button', { class: rec.flush ? '' : 'sec', onclick: async () => { const q = await call('net:flush'); toast(q && q.ok ? T('mDns') : T('ndFail')); } }, T('ndFlush')),
+        h('button', { class: rec.cloudflare ? '' : 'sec', onclick: async () => { if (!(await confirmBox(T('dnsConfirm') + ' ' + T('dns_cloudflare') + '?'))) return; const q = await call('net:dns', 'cloudflare'); toast(q && q.ok ? T('undoHint') : T('needsAdmin')); reloadInfo(); } }, T('ndCf')),
+        h('button', { class: rec.reset ? 'danger' : 'sec', onclick: async () => { if (!(await confirmBox(T('netResetConfirm')))) return; const q = await runJob(T('netResetTitle'), () => call('net:reset')); if (q) toast(q && q.ok ? T('netResetDone') : T('needsAdmin'), 9000); } }, T('netResetTitle'))));
+  }
+  function drawHist() {
+    const l = hist(); hbox.replaceChildren(...(l.length ? [h('h3', { style: 'margin-top:14px' }, T('ndLast')), h('div', { class: 'list' }, l.map((x) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, new Date(x.at).toLocaleString(document.documentElement.lang === 'ar' ? 'ar' : 'en')), h('span', { style: 'direction:ltr;unicode-bidi:isolate' }, '\u2193 ' + f1(x.down) + '   \u2191 ' + f1(x.up) + '   ping ' + f1(x.ping) + ' ms'))))), h('button', { class: 'sec', onclick: () => { localStorage.removeItem(LS); drawHist(); } }, T('ndClear'))] : []));
+  }
+  const hbox = h('div', {});
+  const prog = h('div', {}); const bar = h('div', { class: 'bar' }, h('i', { style: 'width:0%' }));
+  const go = h('button', { onclick: async () => {
+    if (running) { await call('net:diagStop'); return; }
+    running = true; go.textContent = T('ndStop'); go.className = 'sec'; out.replaceChildren();
+    const lines = {}; prog.replaceChildren(...stepKeys.map((k) => (lines[k] = h('div', { class: 'factor' }, h('span', { class: 'muted' }, T('ndS_' + k)), h('span', { class: 'muted' }, '\u2014')))), bar);
+    const off = window.api.on('net:progress', (p) => {
+      if (p.pct != null) bar.firstChild.style.width = Math.round(p.pct * 100) + '%';
+      const el = lines[p.step]; if (!el) return; const s = el.lastChild;
+      if (p.state === 'done') { s.textContent = '\u2713'; s.className = 'ok'; } else { s.textContent = p.mbps != null ? '\u200E' + p.mbps + ' Mbps' : T('ndRunning'); s.className = 'muted'; }
+    });
+    const r = await call('net:diag'); off(); running = false; go.textContent = T('ndStart'); go.className = '';
+    prog.replaceChildren(); show(r);
+    if (r && r.ok) { const l = hist(); l.unshift({ at: r.at, down: r.down, up: r.up, ping: r.ping }); localStorage.setItem(LS, JSON.stringify(l.slice(0, 5))); drawHist(); }
+  } }, T('ndStart'));
+  box.append(h('h3', {}, T('ndTitle')), h('p', { class: 'muted' }, T('ndNote')), h('div', { class: 'row' }, go), prog, out, hbox);
+  drawHist(); m.append(box);
 }

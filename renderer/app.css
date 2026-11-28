@@ -118,3 +118,10 @@ body.light #nav .grp{color:#556}
 .dgrid button{white-space:nowrap}
 .dgrid .kv select{min-width:84px}
 .dgrid .kv b{white-space:nowrap}
+
+/* About: my apps */
+.apps-list{display:flex;flex-direction:column}
+.app-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--bg);font-size:13px}
+.app-row:last-child{border-bottom:0}
+.chips{display:flex;gap:6px}
+.chip{font-size:11px;background:var(--pn2);color:var(--mu);border-radius:6px;padding:2px 9px}
