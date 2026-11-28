@@ -35,6 +35,16 @@ const L={};window.api={on:(c,f)=>{(L[c]=L[c]||[]).push(f);return()=>{L[c]=L[c].f
  case 'ctx:list':return[{clsid:'{1}',name:'7-Zip (7-Zip)',where:'*',blocked:false},{clsid:'{2}',name:'Open with Code',where:'Directory',blocked:true}];
  case 'health:list':return[{Name:'Samsung SSD 860',Type:'SSD',Bus:'SATA',Size:250*GB,Health:'Healthy',Op:'OK',Temp:34,Wear:4,Hours:5200,ReadErr:0,WriteErr:0}];
  case 'net:diag':return(async()=>{const st=['adapter','ping','dns','speed'];for(const k of st){(L['net:progress']||[]).forEach(f=>f({step:k,state:'run',pct:.3}));await new Promise(r=>setTimeout(r,60));(L['net:progress']||[]).forEach(f=>f({step:k,state:'done',pct:.5}));}return{ok:true,at:Date.now(),link:'wifi',wifi:q.get('weak')?35:72,down:q.get('weak')?4.1:86.3,up:q.get('weak')?1.2:22.8,ping:q.get('weak')?95:24,jitter:q.get('weak')?30:3.1,loss:q.get('weak')?6:0,rec:q.get('weak')?{flush:true,cloudflare:true,reset:false}:{},mb:27,findings:q.get('weak')?[{k:'router',l:'wr',v:48},{k:'internet',l:'ok'},{k:'loss',l:'bd',v:6},{k:'dns',l:'wr',v:240,best:20},{k:'wifi',l:'bd',v:35},{k:'ping',l:'wr',v:95},{k:'down',l:'wr',v:4.1},{k:'proxy',l:'ok'}]:[{k:'router',l:'ok',v:3},{k:'internet',l:'ok'},{k:'loss',l:'ok',v:0},{k:'dns',l:'ok',v:22},{k:'wifi',l:'ok',v:72},{k:'ping',l:'ok',v:24},{k:'down',l:'ok',v:86.3},{k:'proxy',l:'ok'}]};})();
+ case 'fd:pending':return q.get('fd')?[{mode:'force',path:'D:\\Downloads\\old-project'},{mode:'wipe',path:'D:\\Docs\\secret.xlsx'}]:[];
+ case 'fd:inspect':return a[0].includes('old-project')?{ok:true,path:a[0],isDir:true,files:312,lockers:[{pid:4120,name:'explorer.exe'},{pid:9876,name:'node.exe'}],fixed:true}:{ok:true,path:a[0],isDir:false,size:48213,files:1,lockers:[],fixed:true};
+ case 'fd:media':return q.get('hdd')?'HDD':'SSD';
+ case 'fd:trash':return{ok:true,how:'trash'};
+ case 'fd:kill':return{ok:true,how:'deleted'};
+ case 'fd:wipe':return{ok:true,files:1};
+ case 'fd:ctxGet':return true;
+ case 'fd:ctxSet':return true;
+ case 'guard:scan':return(async()=>{for(const k of ['defender','autorun']){(L['guard:progress']||[]).forEach(f=>f({step:k,state:'done',pct:.5}));await new Promise(r=>setTimeout(r,50));}return{ok:true,at:Date.now(),notes:{defender:'on'},items:[{id:'a1',cat:'threat',pre:true,label:'Trojan:Win32/Wacatac',file:'C:\\Users\\Ali\\AppData\\Local\\Temp\\x7f2.exe'},{id:'a2',cat:'broken',pre:true,label:'UpdaterSvc',file:'C:\\Program2\\upd.exe'},{id:'a3',cat:'suspicious',pre:true,label:'winhelper',file:'C:\\Users\\Ali\\AppData\\Local\\Temp\\winhelper.exe'},{id:'a4',cat:'unsigned',pre:false,label:'mytool',file:'C:\\Users\\Ali\\AppData\\Roaming\\mytool.exe'}]};})();
+ case 'guard:qlist':return[{id:'q1',label:'Trojan:Win32/Wacatac',file:'C:\\Users\\Ali\\AppData\\Local\\Temp\\x7f2.exe',files:1}];
  case 'net:flush':return{ok:true};
  case 'net:info':return[{index:4,name:'Wi-Fi',dns:['192.168.1.1']}];
  case 'map:scan':return{dir:'C:\\',partial:false,filesHere:2*GB,items:[['Windows',22],['Users',18],['Program Files',9],['ProgramData',3]].map(([n,g])=>({name:n,path:'C:\\'+n,size:g*GB}))};

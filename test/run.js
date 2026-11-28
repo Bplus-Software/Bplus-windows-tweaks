@@ -100,5 +100,36 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
   }
   { const nd = require('../lib/netdiag'); assert.strictEqual(nd.pingStats({ sent: 10, lost: 10, times: [] }).loss, 100); const j = nd.judge({ adapter: { up: true, wifi: 30, dns: ['1.2.3.4'] }, gw: { stats: { loss: 0, avg: 3 } }, net: { stats: { loss: 0, avg: 20 } }, dns: [{ server: '1.2.3.4', ms: 400, current: true }], ping: 20, speed: { down: 50 } }); assert.ok(j.rec.cloudflare && j.rec.flush && !j.rec.reset); assert.ok(j.findings.find((f) => f.k === 'wifi' && f.l === 'bd')); const r = await nd.run(); assert.strictEqual(r.ok, false, 'not Windows'); }
   { const I = JSON.parse(JSON.stringify((() => { const w = {}; new Function('window', fs.readFileSync(path.join(__dirname, '../renderer/i18n.js'), 'utf8'))(w); return w.I18N; })())); const ks = [...fs.readFileSync(path.join(__dirname, '../lib/netdiag.js'), 'utf8').matchAll(/k: '(\w+)'/g)].map((m) => m[1]); for (const k of new Set(ks)) assert.ok(I.ar['nd_' + k + '_ok'] || I.ar['nd_' + k + '_bd'], 'text for ' + k); for (const k of Object.keys(I.en).filter((x) => /^nd/.test(x))) assert.ok(I.ar[k], 'ar ' + k); }
+  { const w = require('../lib/win'), sh = require('../lib/shred'), gd = require('../lib/guard'); const was = w.isWin; w.isWin = true;
+    process.env.SystemRoot = 'C:\\Windows'; process.env.USERPROFILE = 'C:\\Users\\Ali';
+    for (const bad of ['C:\\', 'C:\\Windows', 'C:\\Windows\\System32\\a.dll', 'C:\\Program Files\\X\\a.exe', 'C:\\Users\\Ali', 'C:\\Users\\Ali\\Documents', 'C:\\Users', 'D:\\', '\\\\srv\\share', 'relative\\x', 'C:\\a*b']) assert.strictEqual(sh.check(bad).ok, false, 'protected: ' + bad);
+    for (const good of ['D:\\Downloads\\old', 'C:\\Users\\Ali\\Documents\\x.txt', 'C:\\Users\\Ali\\Downloads\\a\\b']) assert.strictEqual(sh.check(good).ok, true, 'allowed: ' + good);
+    assert.strictEqual(sh.check('C:\\Users\\Ali\\AppData\\Roaming\\Bplus\\x', ['C:\\Users\\Ali\\AppData\\Roaming\\Bplus']).reason, 'protSelf');
+    const c = gd.classify;
+    assert.strictEqual(c({ target: 'C:\\Windows\\System32\\x.exe', exists: false }), null);
+    assert.strictEqual(c({ target: 'C:\\Program Files\\A\\a.exe', exists: true, sig: 'NotSigned' }), null);
+    assert.strictEqual(c({ target: 'C:\\Users\\Ali\\AppData\\Local\\Temp\\a.exe', exists: true, sig: 'NotSigned' }).cat, 'suspicious');
+    assert.strictEqual(c({ target: 'C:\\Users\\Ali\\AppData\\Local\\Teams\\t.exe', exists: true, sig: 'Valid' }), null);
+    assert.strictEqual(c({ target: 'C:\\Users\\Ali\\AppData\\Roaming\\m.exe', exists: true, sig: 'NotSigned' }).pre, false);
+    assert.strictEqual(c({ target: 'C:\\Users\\Ali\\AppData\\Roaming\\m.exe', exists: false, sig: '' }, () => true).cat, 'broken'); assert.strictEqual(c({ target: 'Z:\\gone\\m.exe', exists: false, sig: '' }, () => false), null);
+    assert.strictEqual(c({ target: '', exists: false }), null);
+    w.isWin = was;
+    // quarantine, restore, delete on real files (host paths)
+    const dd = fs.mkdtempSync(path.join(os.tmpdir(), 'qd-')), f = path.join(dd, 'work', 'bad.exe'); fs.mkdirSync(path.dirname(f)); fs.writeFileSync(f, 'x');
+    gd._setLast({ items: [{ id: 't1', label: 'bad', cat: 'threat', acts: [{ t: 'file', orig: f }] }] });
+    const qr = await gd.quarantine(dd, ['t1']); assert.ok(qr[0].ok && !fs.existsSync(f) && gd.qlist(dd).length === 1);
+    assert.ok((await gd.restore(dd, 't1')).ok && fs.existsSync(f) && gd.qlist(dd).length === 0);
+    gd._setLast({ items: [{ id: 't1', label: 'bad', cat: 'threat', acts: [{ t: 'file', orig: f }] }] }); await gd.quarantine(dd, ['t1']);
+    assert.ok(gd.qdelete(dd, 't1').ok && gd.qlist(dd).length === 0 && fs.readdirSync(path.join(dd, 'quarantine')).every((x) => x === 'manifest.json'));
+    assert.deepStrictEqual((await gd.quarantine(dd, ['nope']))[0].ok, false, 'unknown id refused');
+    const w2 = path.join(dd, 'wipe'); fs.mkdirSync(path.join(w2, 'sub'), { recursive: true }); fs.writeFileSync(path.join(w2, 'sub', 'a.bin'), Buffer.alloc(2500000, 1)); fs.writeFileSync(path.join(w2, 'b.txt'), 'hello');
+    const wr = await sh.secureWipe(w2, 3); assert.ok(wr.ok && wr.files === 2 && !fs.existsSync(w2));
+    fs.rmSync(dd, { recursive: true, force: true });
+    const I = JSON.parse(JSON.stringify((() => { const ww = {}; new Function('window', fs.readFileSync(path.join(__dirname, '../renderer/i18n.js'), 'utf8'))(ww); return ww.I18N; })())); const src3 = fs.readFileSync(path.join(__dirname, '../renderer/pages3.js'), 'utf8');
+    for (const m of src3.matchAll(/T\('(\w+)'\)/g)) assert.ok(I.ar[m[1]] && I.en[m[1]], 'key ' + m[1]);
+    for (const k of ['protRoot', 'protSys', 'protProfile', 'protSelf', 'protBad', 'notFound', 'notFixed', 'locked', 'stuck', 'busy', 'partial']) assert.ok(I.ar['fd_' + k], 'fd_' + k);
+    for (const k of ['threat', 'broken', 'suspicious', 'unsigned']) assert.ok(I.ar['g_cat_' + k]);
+    for (const k of ['on', 'off', 'failed']) assert.ok(I.ar['g_def_' + k]);
+  }
 console.log('ALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

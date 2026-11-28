@@ -14,6 +14,8 @@ const registry = require('./lib/registry');
 const tools = require('./lib/tools');
 const pawnio = require('./lib/pawnio');
 const netdiag = require('./lib/netdiag');
+const guard = require('./lib/guard');
+const shred = require('./lib/shred');
 const boot = require('./lib/boot');
 const devinfo = require('./lib/devinfo');
 const msapps = require('./lib/msapps');
@@ -36,7 +38,7 @@ const send = (ch, d) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webCont
 app.setAppUserModelId('com.bplussoftware.windowstweaks');
 const POPUP = process.argv.includes('--boot-popup');
 if (!POPUP && !app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', (_e, argv) => { if (mainWin) { if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); if ((argv || []).includes('--open-startup')) send('nav', 'startup'); } });
+app.on('second-instance', (_e, argv) => { if (mainWin) { if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); if ((argv || []).includes('--open-startup')) send('nav', 'startup'); fdFromArgv(argv || []); } });
 
 async function autoClean() {
   const { items, store } = await cleaner.scan(['clean']);
@@ -52,6 +54,20 @@ const TL = {
   ar: { open: 'فتح B+ Windows Tweaks', ram: 'تحسين الذاكرة', exit: 'خروج', tip: 'B+ Windows Tweaks', q: 'هل تريد إبقاء البرنامج يعمل بجانب الساعة؟', d: 'إذا أبقيته فسيستمر في الخلفية (يعمل التحسين التلقائي للذاكرة) ويمكنك إغلاقه من الأيقونة الموجودة بجانب الساعة. يمكنك تغيير ذلك من الإعدادات.', keep: 'إبقاؤه بجانب الساعة', quit: 'إغلاقه' },
   en: { open: 'Open B+ Windows Tweaks', ram: 'Free RAM', exit: 'Exit', tip: 'B+ Windows Tweaks', q: 'Keep running next to the clock?', d: 'If you keep it, it stays in the background (automatic RAM optimize works) and you can quit from the icon next to the clock. You can change this in Settings.', keep: 'Keep in tray', quit: 'Quit' }
 };
+// Right-click "force delete" / "secure wipe": paths arrive as command-line arguments and are queued for the page. Nothing is deleted until the user confirms there.
+let fdQueue = [];
+function fdFromArgv(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) { if ((argv[i] === '--force-delete' || argv[i] === '--secure-wipe') && argv[i + 1]) out.push({ mode: argv[i] === '--secure-wipe' ? 'wipe' : 'force', path: argv[i + 1] }); }
+  if (!out.length) return;
+  fdQueue.push(...out);
+  if (mainWin) { if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
+  const tryNav = () => send('nav', 'forcedel');
+  if (mainWin && mainWin.webContents.isLoading()) mainWin.webContents.once('did-finish-load', () => setTimeout(tryNav, 500)); else tryNav();
+}
+const selfDirs = () => [dataDir(), path.dirname(process.execPath)];
+const ctxLabels = () => (tl() === TL.ar ? ['حذف قسري (B+)', 'مسح آمن ونهائي (B+)'] : ['Force delete (B+)', 'Secure wipe (B+)']);
+
 const tl = () => { const l = readSettings().lang; return TL[(l === 'auto' ? (/^ar/i.test(app.getLocale()) ? 'ar' : 'en') : l) === 'ar' ? 'ar' : 'en']; };
 function showMain() { if (!mainWin || mainWin.isDestroyed()) { createWindow(); return; } if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
 function ensureTray(on) {
@@ -127,6 +143,9 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--auto-clean')) { try { await autoClean(); } catch (e) {} app.quit(); return; }
   if (POPUP) { runBootPopup(); return; }
   createWindow();
+  fdFromArgv(process.argv);
+  // Right-click entries (force delete, secure wipe): added once for this user, kept in step with the program path, removable from the page.
+  setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx === undefined) { if (await shred.ctxSet(true, process.execPath, ctxLabels())) writeSettings({ ...st, fdCtx: true }); } else if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000);
   setTimeout(() => { tools.cpuTempFast().catch(() => {}); }, 1500); // warm up the temperature reader so the dashboard shows a number quickly
   if (readSettings().tray) ensureTray(true);
   startRamTimer();
@@ -298,6 +317,22 @@ h('health:list', (force) => cached('health', () => tools.diskHealth(), !!force))
 h('net:info', () => tools.netInfo());
 h('net:dns', (p) => tools.dnsSet(dataDir(), String(p)));
 h('net:reset', () => tools.netReset(prog));
+h('fd:pending', () => { const q = fdQueue; fdQueue = []; return q; });
+h('fd:pick', async (kind) => { const r = await dialog.showOpenDialog(mainWin, { properties: kind === 'dir' ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections', 'showHiddenFiles'] }); return r.canceled ? [] : r.filePaths; });
+h('fd:inspect', (p) => shred.inspect(String(p), selfDirs()));
+h('fd:trash', (p) => shred.trash(String(p), selfDirs()));
+h('fd:kill', (p) => shred.killAndDelete(String(p), selfDirs()));
+h('fd:wipe', async (p, passes) => { const r = await shred.secureWipe(String(p), +passes, (pr) => send('fd:progress', pr), selfDirs()); return r; });
+h('fd:wipeStop', () => shred.wipeStop());
+h('fd:media', (p) => shred.mediaType(String(p)));
+h('fd:ctxGet', () => shred.ctxStatus());
+h('fd:ctxSet', async (on) => { const ok = await shred.ctxSet(!!on, process.execPath, ctxLabels()); if (ok || !on) writeSettings({ ...readSettings(), fdCtx: !!on }); return ok; });
+h('guard:scan', () => guard.scan((p) => send('guard:progress', p)));
+h('guard:stop', () => guard.scanStop());
+h('guard:quarantine', (ids) => guard.quarantine(dataDir(), (Array.isArray(ids) ? ids : []).map(String)));
+h('guard:qlist', () => guard.qlist(dataDir()));
+h('guard:restore', (id) => guard.restore(dataDir(), String(id)));
+h('guard:qdelete', (id) => guard.qdelete(dataDir(), String(id)));
 h('net:flush', () => tools.dnsFlush());
 h('net:diag', () => netdiag.run((p) => send('net:progress', p)));
 h('net:diagStop', () => netdiag.abort());

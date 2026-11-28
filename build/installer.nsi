@@ -87,4 +87,9 @@ Section "Uninstall"
   RMDir "$PROGRAMFILES64\Bplus Software"
   DeleteRegKey HKLM "${UNKEY}"
   DeleteRegKey HKLM "Software\Bplus Software\B+ Windows Tweaks"
+  ; right-click entries (force delete, secure wipe) added for the current user
+  DeleteRegKey HKCU "Software\Classes\*\shell\BplusForceDelete"
+  DeleteRegKey HKCU "Software\Classes\*\shell\BplusSecureWipe"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusForceDelete"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusSecureWipe"
 SectionEnd

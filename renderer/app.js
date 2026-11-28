@@ -60,7 +60,7 @@ const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mB
 function M(s) { if (typeof s !== 'string') return s; for (const [re, k] of MSG) { const m = s.match(re); if (m) return T(k).replace('{n}', m[1] || ''); } return s; }
 function tmsg(r) { if (r && typeof r === 'object') { if (Array.isArray(r)) r.forEach(tmsg); else if (typeof r.msg === 'string') r.msg = M(r.msg); } return r; }
 const call = (ch, ...a) => window.api.invoke(ch, ...a).then(tmsg);
-const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['restore', 'settings']]];
+const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['guard', 'forcedel', 'restore', 'settings']]];
 const pages = groups.flatMap((g) => g[1]);
 const navName = (p) => T('nav_' + p);
 
@@ -86,7 +86,7 @@ function go(p) { state.page = p; renderNav(); renderPage(); }
 function renderPage() {
   const m = $('#main'); m.replaceChildren();
   if (!state.boot.isWin) m.append(h('div', { class: 'banner' }, T('notWindows')));
-  ({ dashboard, clean: cleanPage, optimize, startup, apps, disk, privacy, restore, settings, registry: registryPage, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: healthPage, network: networkPage, diskmap: diskmapPage, device: devicePage, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage }[state.page])(m);
+  ({ dashboard, clean: cleanPage, optimize, startup, apps, disk, privacy, restore, settings, registry: registryPage, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: healthPage, network: networkPage, diskmap: diskmapPage, device: devicePage, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, forcedel: forcedelPage }[state.page])(m);
 }
 
 // ---------- Dashboard ----------
