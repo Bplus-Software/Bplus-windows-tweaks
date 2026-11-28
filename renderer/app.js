@@ -14,15 +14,49 @@ function h(tag, attrs, ...kids) {
 }
 function fmt(b) { if (b >= 1073741824) return (b / 1073741824).toFixed(1) + ' GB'; if (b >= 1048576) return Math.round(b / 1048576) + ' MB'; if (b >= 1024) return Math.round(b / 1024) + ' KB'; return b + ' B'; }
 function toast(msg, ms = 4500) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), ms); }
-function confirmBox(text, extra = []) {
+function confirmBox(text, extra = [], okLabel) {
   return new Promise((res) => {
     $('#modalBody').replaceChildren(h('p', {}, text), ...extra.map((x) => h('p', { class: 'muted' }, x)));
-    $('#modalBtns').replaceChildren(h('button', { class: 'sec', onclick: () => { $('#modal').hidden = true; res(false); } }, T('cancel')), h('button', { onclick: () => { $('#modal').hidden = true; res(true); } }, T('yes')));
+    $('#modalBtns').replaceChildren(h('button', { class: 'sec', onclick: () => { $('#modal').hidden = true; res(false); } }, T('cancel')), h('button', { onclick: () => { $('#modal').hidden = true; res(true); } }, okLabel || T('yes')));
     $('#modal').hidden = false;
   });
 }
+
+// Optional PawnIO driver for CPU temperature. Only installs after the user confirms; never automatic.
+function pioButtons(hint, refresh) {
+  const box = h('div', { class: 'row', style: 'margin-top:8px;gap:8px' });
+  if (hint === 'pawnio-admin') { box.append(h('button', { onclick: async () => { await call('sys:relaunchAdmin'); } }, T('pioRelaunch'))); return box; }
+  const st = h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' });
+  const go = h('button', { onclick: async () => {
+    const ok = await confirmBox(T('pioAsk'), [T('pio1'), T('pio2'), T('pio3'), T('pio4'), T('pio5')], T('pioInstall'));
+    if (!ok) return;
+    go.disabled = true; st.textContent = T('pioWorking');
+    const off = window.api.on('pio:progress', (p) => { st.textContent = T('pioWorking') + ' ' + Math.round((p || 0) * 100) + '%'; });
+    const r = await call('pio:install'); off();
+    if (r && r.ok) { toast(r.reboot ? T('pioReboot') : T('pioDone'), 8000); setTimeout(refresh, 800); box.remove(); st.remove(); }
+    else { go.disabled = false; st.textContent = T('pioFail') + (r && r.msg ? ': ' + (M(r.msg) || r.msg) : ''); }
+  } }, T('pioEnable'));
+  box.append(go, h('button', { class: 'sec', onclick: () => confirmBox(T('pioWhatTitle'), [T('pio1'), T('pio2'), T('pio3'), T('pio4'), T('pio5')], T('ok')) }, T('pioWhat')));
+  const wrap = h('div', {}, box, st); wrap.className = ''; return wrap;
+}
+
+function pioSettings() {
+  const box = h('div', {}), st = h('p', { class: 'muted', style: 'font-size:12px' });
+  const draw = async () => {
+    const s = await call('pio:status'); const on = s && s.installed;
+    const btn = on ? h('button', { class: 'sec', onclick: async (e) => {
+      if (!(await confirmBox(T('pioRemoveAsk'), [], T('pioRemove')))) return;
+      e.target.disabled = true; const r = await call('pio:remove'); toast(r && r.ok ? T('pioRemoved') : T('pioFail'), 6000); draw();
+    } }, T('pioRemove')) : h('button', { onclick: async () => {
+      if (!(await confirmBox(T('pioAsk'), [T('pio1'), T('pio2'), T('pio3'), T('pio4'), T('pio5')], T('pioInstall')))) return;
+      st.textContent = T('pioWorking'); const r = await call('pio:install'); toast(r && r.ok ? (r.reboot ? T('pioReboot') : T('pioDone')) : T('pioFail') + (r && r.msg ? ': ' + r.msg : ''), 8000); draw();
+    } }, T('pioEnable'));
+    box.replaceChildren(h('p', {}, T('pioStatus') + ': ', h('b', { class: on ? 'ok' : '' }, on ? T('pioOn') + (s.version ? ' (' + s.version + ')' : '') : T('pioOff'))), h('p', { class: 'muted', style: 'font-size:12px' }, T('pioOrder')), btn, st);
+  };
+  draw(); return box;
+}
 // Engine messages come from the main process in English; show them in the UI language.
-const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mBadLetter'], [/^Could not free memory$/, 'mRamFail'], [/^Could not read the drive status.*$/, 'mReadFail'], [/^Already running$/, 'mRunning'], [/^Scheduled for the next restart$/, 'badScheduled'], [/^DNS cache flushed$/, 'mDns'], [/^Windows finished \(exit 0\)$/, 'mWinOk'], [/^Windows reported an error \(exit (\d+)\)$/, 'mWinErr'], [/^Creating a restore point\.\.\.$/, 'mRestorePt'], [/^Scanning folders: (\d+) files$/, 'mScan'], [/^1\/3 Flushing DNS cache$/, 'mNet1'], [/^2\/3 Resetting Winsock$/, 'mNet2'], [/^3\/3 Resetting TCP\/IP$/, 'mNet3'], [/^Done$/, 'mDone'], [/^Measuring fragmentation\.\.\.$/, 'mMeasure'], [/^Starting\.\.\.?.*$/, 'jobStarting']];
+const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mBadLetter'], [/^Could not free memory$/, 'mRamFail'], [/^Could not read the drive status.*$/, 'mReadFail'], [/^Already running$/, 'mRunning'], [/^Scheduled for the next restart$/, 'badScheduled'], [/^DNS cache flushed$/, 'mDns'], [/^Windows finished \(exit 0\)$/, 'mWinOk'], [/^Windows reported an error \(exit (\d+)\)$/, 'mWinErr'], [/^Creating a restore point\.\.\.$/, 'mRestorePt'], [/^Scanning folders: (\d+) files$/, 'mScan'], [/^1\/3 Flushing DNS cache$/, 'mNet1'], [/^2\/3 Resetting Winsock$/, 'mNet2'], [/^3\/3 Resetting TCP\/IP$/, 'mNet3'], [/^Signature check failed$/, 'pioSigFail'], [/^Cancelled or needs administrator$/, 'pioCancel'], [/^Installation did not complete$/, 'pioIncomplete'], [/^Uninstaller not found$/, 'pioNoUn'], [/^Checksum mismatch, file removed$/, 'pioHash'], [/^Download failed: .*$/, 'pioDl'], [/^Done$/, 'mDone'], [/^Measuring fragmentation\.\.\.$/, 'mMeasure'], [/^Starting\.\.\.?.*$/, 'jobStarting']];
 function M(s) { if (typeof s !== 'string') return s; for (const [re, k] of MSG) { const m = s.match(re); if (m) return T(k).replace('{n}', m[1] || ''); } return s; }
 function tmsg(r) { if (r && typeof r === 'object') { if (Array.isArray(r)) r.forEach(tmsg); else if (typeof r.msg === 'string') r.msg = M(r.msg); } return r; }
 const call = (ch, ...a) => window.api.invoke(ch, ...a).then(tmsg);
@@ -132,8 +166,8 @@ async function dashboard(m) {
   setTimeout(() => showDrive().then(() => { drawRecs(); }), 300);
   async function showTemp() {
     const t = await call('cpu:temp'); const v = $('#tempVal'), n = $('#tempNote'); if (!v) return;
-    if (t && t.ok) { v.textContent = '\u200E' + t.c + ' \u00B0C'; v.className = 'big sm ' + (t.c < 70 ? 'ok' : t.c < 85 ? 'wr' : 'bd'); n.textContent = t.src === 'hwinfo' ? T('tempSrcHw') : t.src === 'coretemp' ? T('tempSrcCt') : T('tempNote'); }
-    else { v.textContent = T('tempNA'); v.style.fontSize = '22px'; n.textContent = (t && t.hint === 'hwinfo-off' ? T('tempHintHw') : t && t.hint === 'coretemp-off' ? T('tempHintCt') : T('tempNAnote')); }
+    if (t && t.ok) { v.textContent = '\u200E' + t.c + ' \u00B0C'; v.className = 'big sm ' + (t.c < 70 ? 'ok' : t.c < 85 ? 'wr' : 'bd'); n.textContent = t.src === 'pawnio' ? T('pioSrc') : t.src === 'hwinfo' ? T('tempSrcHw') : t.src === 'coretemp' ? T('tempSrcCt') : T('tempNote'); }
+    else { v.textContent = T('tempNA'); v.style.fontSize = '22px'; n.textContent = (t && t.hint === 'hwinfo-off' ? T('tempHintHw') : t && t.hint === 'coretemp-off' ? T('tempHintCt') : t && t.hint === 'pawnio-admin' ? T('pioAdminNote') : T('tempNAnote')); n.after(pioButtons(t && t.hint, showTemp)); }
   }
   setTimeout(showTemp, 600);
 }
@@ -408,6 +442,7 @@ async function settings(m) {
         st.onchange = async (e) => { const r = await call('tray:set', { trayStart: e.target.checked }); if (r && r.ok) Object.assign(state.boot.settings, r.settings); else { e.target.checked = !e.target.checked; toast(T('failed')); } };
         return h('div', {}, h('label', { class: 'row' }, kp, T('trayKeep')), h('label', { class: 'row' }, st, T('trayStart'))); })(),
       h('p', { class: 'muted', style: 'font-size:12px' }, T('trayNote'))),
+    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('pioSetTitle')), pioSettings()),
     h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('bootTitle')),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!s.bootPopup, onchange: async (e) => { const ok = await call('boot:set', e.target.checked); if (ok === true) state.boot.settings.bootPopup = e.target.checked; else { e.target.checked = !e.target.checked; toast(T('failed')); } } }), T('bootOpt')),
       h('p', { class: 'muted', style: 'font-size:12px' }, T('bootNote'))),

@@ -12,6 +12,7 @@ const system = require('./lib/system');
 const updater = require('./lib/updater');
 const registry = require('./lib/registry');
 const tools = require('./lib/tools');
+const pawnio = require('./lib/pawnio');
 const boot = require('./lib/boot');
 const devinfo = require('./lib/devinfo');
 const msapps = require('./lib/msapps');
@@ -188,6 +189,9 @@ h('boot:open', () => { try { require('child_process').spawn(process.execPath, ['
 h('boot:close', () => { if (popWin && !popWin.isDestroyed()) popWin.close(); else app.quit(); return true; });
 h('startup:suggest', async () => boot.suggest(await startup.list()));
 h('cpu:temp', () => tools.cpuTemp());
+h('pio:status', async () => { const s = await pawnio.status(); return { installed: s.installed, version: s.version || '' }; });
+h('pio:install', async () => { const r = await pawnio.install((p) => send('pio:progress', p)); return r; });
+h('pio:remove', () => pawnio.remove());
 h('sys:drive', () => tools.sysDriveStats());
 h('dev:info', () => devinfo.read());
 h('dev:save', async (text) => { const r = await dialog.showSaveDialog(mainWin, { defaultPath: 'device-info.txt', filters: [{ name: 'Text', extensions: ['txt'] }] }); if (r.canceled || !r.filePath) return false; fs.writeFileSync(r.filePath, String(text || ''), 'utf8'); return true; });

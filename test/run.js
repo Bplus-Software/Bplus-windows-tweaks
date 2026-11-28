@@ -85,5 +85,18 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
   { global.window = {}; require('../renderer/i18n.js'); const I = window.I18N; const src = fs.readFileSync(path.join(__dirname, '../lib/tools.js'), 'utf8'); const sets = [...src.matchAll(/const (?:SAFE|CAREFUL) = new Set\(\[([^\]]*)\]\)/g)]; assert.strictEqual(sets.length, 2); for (const s of sets) for (const m of s[1].matchAll(/'([^']+)'/g)) { assert.ok(I.en['sv_' + m[1]] && I.ar['sv_' + m[1]], 'reason text for ' + m[1]); assert.ok(tl.hasReason(m[1])); } }
   // streaming helper reports lines
   { const w = require('../lib/win'); const lines = []; const r = await w.stream(process.execPath, ['-e', "console.log('a');console.log('b 50%')"], (l) => lines.push(l), { force: true }); assert.ok(r.ok && lines.join('|') === 'a|b 50%'); }
-  console.log('ALL TESTS PASSED');
+  
+  { // PawnIO optional driver: pinned download, read-only reader, bundled modules
+    const pio = require('../lib/pawnio'), crypto = require('crypto');
+    assert.ok(/^https:\/\/github\.com\/namazso\/PawnIO\.Setup\/releases\/download\//.test(pio.PINNED.url) && /^[0-9a-f]{64}$/.test(pio.PINNED.sha256), 'pinned official url + sha');
+    assert.ok(/ioctl_read_msr/.test(pio.READER) && /ioctl_read_smn/.test(pio.READER) && !/write/i.test(pio.READER.replace(/WriteLine|Win32|Marshal/g, '')), 'reader is read-only');
+    const good = Buffer.from('not the real installer');
+    const mk = (buf) => async () => ({ ok: true, status: 200, headers: { get: () => String(buf.length) }, body: (async function* () { yield buf; })() });
+    await assert.rejects(() => pio.download(() => {}, mk(good)), /Checksum mismatch/, 'wrong file is rejected and removed');
+    assert.ok(!fs.existsSync(path.join(os.tmpdir(), 'PawnIO_setup-' + pio.PINNED.version + '.exe')), 'bad download deleted');
+    for (const [f, h] of fs.readFileSync(path.join(__dirname, '..', 'assets', 'pawnio', 'SHA256.txt'), 'utf8').trim().split('\n').map((l) => l.split(/\s+/).reverse())) assert.strictEqual(crypto.createHash('sha256').update(fs.readFileSync(path.join(__dirname, '..', 'assets', 'pawnio', f))).digest('hex'), h, 'module ' + f + ' unchanged');
+    assert.deepStrictEqual(await pio.status(), { installed: false }, 'not installed off Windows');
+    assert.strictEqual((await pio.readTemp()).ok, false);
+  }
+console.log('ALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
