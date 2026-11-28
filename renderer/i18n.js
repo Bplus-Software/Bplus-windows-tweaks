@@ -567,7 +567,13 @@ en: {
  "pioIncomplete": "Installation did not complete.",
  "pioNoUn": "The uninstaller was not found. Remove PawnIO from Windows apps.",
  "pioHash": "The downloaded file did not match the expected checksum, so it was removed.",
- "pioDl": "Download failed. Check the internet connection."
+ "pioDl": "Download failed. Check the internet connection.",
+ "tempLive": "Updates every 5 seconds, and pauses when the window is hidden",
+ "tempAgo": "10 minutes ago",
+ "tempNowLbl": "Now",
+ "tempMax": "Highest",
+ "tempAvg": "Average",
+ "tempMin": "Lowest"
 },
 ar: {
  "recs": "التوصيات",
@@ -1137,6 +1143,12 @@ ar: {
  "pioIncomplete": "لم يكتمل التثبيت.",
  "pioNoUn": "لم يُعثر على أداة الإزالة. أزل PawnIO من تطبيقات ويندوز.",
  "pioHash": "الملف الذي نُزّل لا يطابق المجموع المرجعي المتوقع، فحُذف.",
- "pioDl": "فشل التنزيل. تحقق من اتصال الإنترنت."
+ "pioDl": "فشل التنزيل. تحقق من اتصال الإنترنت.",
+ "tempLive": "تحديث كل ٥ ثوانٍ، ويتوقف عند إخفاء النافذة",
+ "tempAgo": "قبل ١٠ دقائق",
+ "tempNowLbl": "الآن",
+ "tempMax": "الأعلى",
+ "tempAvg": "المتوسط",
+ "tempMin": "الأدنى"
 }
 };

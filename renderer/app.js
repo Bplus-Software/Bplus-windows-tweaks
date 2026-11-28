@@ -126,9 +126,11 @@ async function dashboard(m) {
             h('span', { class: 'muted', style: 'font-size:12px;margin-inline-start:auto;white-space:nowrap' }, T('ramEvery')), h('select', { onchange: async (e) => { state.boot.settings = await call('settings:set', { ramAuto: +e.target.value }); } }, [0, 5, 10, 30, 60].map((v) => h('option', { value: v, selected: (state.boot.settings.ramAuto || 0) === v }, v ? v + ' ' + T('minShort') : T('toggleOff'))))),
           h('div', { class: 'muted', id: 'ramRes', style: 'font-size:12px' }, T('freeRamNote')))),
       h('div', { class: 'card span2' }, h('h3', {}, T('recs')), h('div', { id: 'recs' })),
-      h('div', { class: 'stack' },
-        h('div', { class: 'card' }, h('h3', {}, T('cpuTemp')), h('div', { class: 'big sm', id: 'tempVal' }, '...'), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempNote' }, '')),
-        h('div', { class: 'card' }, h('h3', {}, T('startupApps')), h('div', { class: 'big sm' }, r.startupEnabled), h('div', { class: 'muted', style: 'font-size:12px' }, T('enabled')))),
+    h('div', { class: 'card' }, h('h3', {}, T('startupApps')), h('div', { class: 'big sm' }, r.startupEnabled), h('div', { class: 'muted', style: 'font-size:12px' }, T('enabled'))),
+      h('div', { class: 'card span3', id: 'tempCard' },
+        h('div', { class: 'tophead' }, h('div', {}, h('h3', {}, T('cpuTemp')), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempLive' }, '')),
+          h('div', { class: 'tval' }, h('div', { class: 'big sm', id: 'tempVal' }, '...'), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempNote' }, ''))),
+        h('div', { id: 'tempChart', class: 'tchart' }), h('div', { class: 'tstats', id: 'tempStats' })),
       h('div', { class: 'card span2' }, h('h3', {}, T('whyScore')),
         r.factors.length ? r.factors.map((f) => h('div', { class: 'factor' }, h('span', {}, T('f_' + f.key) + ' (' + f.detail + ')'), h('b', { class: 'bd' }, '-' + f.points))) : h('div', { class: 'ok' }, T('nothingWrong')),
         h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'sec', onclick: () => go('optimize') }, T('goOptimize')))),
@@ -164,12 +166,41 @@ async function dashboard(m) {
   drawRecs();
   if (state.swCount === undefined) call('sw:list').then((x) => { state.swCount = x && x.items ? x.items.length : 0; drawRecs(); }).catch(() => {});
   setTimeout(() => showDrive().then(() => { drawRecs(); }), 300);
-  async function showTemp() {
-    const t = await call('cpu:temp'); const v = $('#tempVal'), n = $('#tempNote'); if (!v) return;
-    if (t && t.ok) { v.textContent = '\u200E' + t.c + ' \u00B0C'; v.className = 'big sm ' + (t.c < 70 ? 'ok' : t.c < 85 ? 'wr' : 'bd'); n.textContent = t.src === 'pawnio' ? T('pioSrc') : t.src === 'hwinfo' ? T('tempSrcHw') : t.src === 'coretemp' ? T('tempSrcCt') : T('tempNote'); }
-    else { v.textContent = T('tempNA'); v.style.fontSize = '22px'; n.textContent = (t && t.hint === 'hwinfo-off' ? T('tempHintHw') : t && t.hint === 'coretemp-off' ? T('tempHintCt') : t && t.hint === 'pawnio-admin' ? T('pioAdminNote') : T('tempNAnote')); n.after(pioButtons(t && t.hint, showTemp)); }
+  // Live temperature: every 5 s while this page is open and the window is visible. History is kept in memory only (last 10 minutes).
+  const WIN = 600000; state.tempHist = state.tempHist || [];
+  function drawTemp(t) {
+    const v = $('#tempVal'), n = $('#tempNote'), ch = $('#tempChart'), st = $('#tempStats'), lv = $('#tempLive'); if (!v) return;
+    if (t && t.ok) {
+      const old = $('#pioBox'); if (old) old.remove();
+      v.style.fontSize = ''; v.textContent = '\u200E' + t.c + ' \u00B0C'; v.className = 'big sm ' + (t.c < 70 ? 'ok' : t.c < 85 ? 'wr' : 'bd');
+      n.textContent = t.src === 'pawnio' ? T('pioSrc') : t.src === 'hwinfo' ? T('tempSrcHw') : t.src === 'coretemp' ? T('tempSrcCt') : T('tempNote');
+      lv.textContent = '\u25cf ' + T('tempLive');
+      const now = Date.now(); state.tempHist.push({ t: now, c: t.c }); state.tempHist = state.tempHist.filter((p) => now - p.t <= WIN);
+      const hs = state.tempHist, cs = hs.map((p) => p.c), mx = Math.max(...cs), mn = Math.min(...cs), av = cs.reduce((x, y) => x + y, 0) / cs.length;
+      const lo = Math.floor(Math.min(40, mn - 3) / 10) * 10, hi = Math.ceil(Math.max(70, mx + 3) / 10) * 10, W = Math.max(300, (ch.clientWidth || 700) - 40), H = 120;
+      const X = (p) => ((p.t - (now - WIN)) / WIN) * (W - 1), Y = (c) => 6 + H - ((c - lo) / (hi - lo)) * H;
+      let grid = ''; for (let g = lo; g <= hi; g += 10) grid += '<line x1="0" x2="' + W + '" y1="' + Y(g).toFixed(1) + '" y2="' + Y(g).toFixed(1) + '" stroke="#323746" stroke-width="1"/><text x="' + (W + 6) + '" y="' + (Y(g) + 4).toFixed(1) + '" fill="#6f788f" font-size="11">' + g + '\u00B0</text>';
+      const pts = hs.map((p) => X(p).toFixed(1) + ' ' + Y(p.c).toFixed(1)), line = pts.length > 1 ? 'M' + pts.join(' L') : '', last = hs[hs.length - 1];
+      const area = pts.length > 1 ? line + ' L' + X(last).toFixed(1) + ' ' + (H + 6) + ' L' + X(hs[0]).toFixed(1) + ' ' + (H + 6) + ' Z' : '';
+      ch.innerHTML = '<svg viewBox="0 0 ' + (W + 36) + ' ' + (H + 14) + '" width="' + (W + 36) + '" height="' + (H + 14) + '" style="direction:ltr;display:block">' + grid + (area ? '<path d="' + area + '" fill="#3b82f6" fill-opacity="0.10"/><path d="' + line + '" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' : '') + '<circle cx="' + X(last).toFixed(1) + '" cy="' + Y(last.c).toFixed(1) + '" r="3.5" fill="#3b82f6"/></svg><div class="muted tax"><span>' + T('tempAgo') + '</span><span>' + T('tempNowLbl') + '</span></div>';
+      const fm = (x) => '\u200E' + Math.round(x) + ' \u00B0C';
+      st.replaceChildren(h('div', {}, T('tempMax'), h('b', {}, fm(mx))), h('div', {}, T('tempAvg'), h('b', {}, fm(av))), h('div', {}, T('tempMin'), h('b', {}, fm(mn))));
+    } else {
+      v.textContent = T('tempNA'); v.className = 'big sm'; v.style.fontSize = '22px'; lv.textContent = ''; ch.replaceChildren(); st.replaceChildren();
+      n.textContent = (t && t.hint === 'hwinfo-off' ? T('tempHintHw') : t && t.hint === 'coretemp-off' ? T('tempHintCt') : t && t.hint === 'pawnio-admin' ? T('pioAdminNote') : T('tempNAnote'));
+      if (!$('#pioBox')) { const b = pioButtons(t && t.hint, () => { state.tempHist = []; startTemp(); }); b.id = 'pioBox'; n.after(b); }
+    }
   }
-  setTimeout(showTemp, 600);
+  function startTemp() {
+    const id = state.tempLoop = (state.tempLoop || 0) + 1;
+    const tick = async () => {
+      if (id !== state.tempLoop || !$('#tempVal')) return;
+      if (!document.hidden) { const t = await call('cpu:temp', { live: true }); if (id !== state.tempLoop || !$('#tempVal')) return; drawTemp(t); }
+      setTimeout(tick, 5000);
+    };
+    tick();
+  }
+  setTimeout(startTemp, 600);
 }
 
 // ---------- Clean / Privacy (shared list) ----------

@@ -46,7 +46,7 @@ async function autoClean() {
 
 // ---- Optional tray mode: off by default, asked once on the first close ----
 let quitting = false, tray = null;
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', () => { try { pawnio.stopSession(); } catch (e) {} quitting = true; });
 const TL = {
   ar: { open: 'فتح B+ Windows Tweaks', ram: 'تحسين الذاكرة', exit: 'خروج', tip: 'B+ Windows Tweaks', q: 'هل تريد إبقاء البرنامج يعمل بجانب الساعة؟', d: 'إذا أبقيته فسيستمر في الخلفية (يعمل التحسين التلقائي للذاكرة) ويمكنك إغلاقه من الأيقونة الموجودة بجانب الساعة. يمكنك تغيير ذلك من الإعدادات.', keep: 'إبقاؤه بجانب الساعة', quit: 'إغلاقه' },
   en: { open: 'Open B+ Windows Tweaks', ram: 'Free RAM', exit: 'Exit', tip: 'B+ Windows Tweaks', q: 'Keep running next to the clock?', d: 'If you keep it, it stays in the background (automatic RAM optimize works) and you can quit from the icon next to the clock. You can change this in Settings.', keep: 'Keep in tray', quit: 'Quit' }
@@ -188,7 +188,8 @@ h('boot:set', async (on) => { const ok = await setBootPopup(!!on); if (ok) write
 h('boot:open', () => { try { require('child_process').spawn(process.execPath, ['--open-startup'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
 h('boot:close', () => { if (popWin && !popWin.isDestroyed()) popWin.close(); else app.quit(); return true; });
 h('startup:suggest', async () => boot.suggest(await startup.list()));
-h('cpu:temp', () => tools.cpuTemp());
+h('cpu:temp', (o) => (o && o.live ? tools.cpuTempLive() : tools.cpuTemp()));
+h('cpu:stop', () => { pawnio.stopSession(); return true; });
 h('pio:status', async () => { const s = await pawnio.status(); return { installed: s.installed, version: s.version || '' }; });
 h('pio:install', async () => { const r = await pawnio.install((p) => send('pio:progress', p)); return r; });
 h('pio:remove', () => pawnio.remove());
