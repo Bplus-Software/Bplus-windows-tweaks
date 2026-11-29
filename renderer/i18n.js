@@ -712,7 +712,10 @@ en: {
  "fdWipeStopped": "Stopped. Some files may already be wiped.",
  "fdWipeBtn": "Wipe permanently",
  "fdRemove": "Remove from the list",
- "fdEmpty": "Nothing here. Right-click a file or folder and choose an entry, or use the buttons above."
+ "fdEmpty": "Nothing here. Right-click a file or folder and choose an entry, or use the buttons above.",
+ "appDl": "Download files and videos",
+ "openPage": "Open page",
+ "githubPage": "GitHub page"
 },
 ar: {
  "recs": "التوصيات",
@@ -1427,6 +1430,9 @@ ar: {
  "fdWipeStopped": "تم الإيقاف. قد تكون بعض الملفات مُسحت.",
  "fdWipeBtn": "مسح نهائي",
  "fdRemove": "إزالة من القائمة",
- "fdEmpty": "لا شيء هنا. انقر بزر الفأرة الأيمن على ملف أو مجلد واختر أحد الخيارين، أو استخدم الأزرار أعلاه."
+ "fdEmpty": "لا شيء هنا. انقر بزر الفأرة الأيمن على ملف أو مجلد واختر أحد الخيارين، أو استخدم الأزرار أعلاه.",
+ "appDl": "تنزيل الملفات والفيديوهات",
+ "openPage": "فتح الصفحة",
+ "githubPage": "صفحة GitHub"
 }
 };

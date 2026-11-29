@@ -276,7 +276,7 @@ h('update:install', async () => {
   setTimeout(() => app.quit(), 1500);
   return { ok: true };
 });
-h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u) || ['https://www.facebook.com/share/1Dc1WUNHUF/', 'https://youtube.com/@basem.sadoun', 'mailto:basem.sadoun@gmail.com'].includes(u)) { shell.openExternal(u); return true; } return false; });
+h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u) || ['https://github.com/Bplus-Software', 'https://www.facebook.com/share/1Dc1WUNHUF/', 'https://youtube.com/@basem.sadoun', 'mailto:basem.sadoun@gmail.com'].includes(u)) { shell.openExternal(u); return true; } return false; });
 h('open:logs', () => shell.openPath(dataDir()));
 
 // ---- registry cleaner ----

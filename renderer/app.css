@@ -125,3 +125,4 @@ body.light #nav .grp{color:#556}
 .app-row:last-child{border-bottom:0}
 .chips{display:flex;gap:6px}
 .chip{font-size:11px;background:var(--pn2);color:var(--mu);border-radius:6px;padding:2px 9px}
+.app-row.clickable{cursor:pointer;border-radius:6px;padding-inline:8px}.app-row.clickable:hover{background:var(--card2,#222a3d)}.go{color:var(--accent,#3b82f6);font-size:12px;margin-inline-end:8px;align-self:center}

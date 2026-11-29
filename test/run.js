@@ -131,5 +131,6 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
     for (const k of ['threat', 'broken', 'suspicious', 'unsigned']) assert.ok(I.ar['g_cat_' + k]);
     for (const k of ['on', 'off', 'failed']) assert.ok(I.ar['g_def_' + k]);
   }
+  { const mj = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8'), ap = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8'); assert.ok(mj.includes("'https://github.com/Bplus-Software'")); assert.ok(!/ko-fi/i.test(mj + ap)); for (const r of ['Bplus-media-player', 'Bplus-Offline-Share', 'Bplus-windows-tweaks', 'Bplus-Cad-Tools', 'Bplus-Downloader']) assert.ok(ap.includes("'" + r + "'"), r); }
 console.log('ALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });
