@@ -67,10 +67,14 @@ const body = (buf) => ({ ok: true, status: 200, headers: { get: () => String(buf
   assert.ok(rc.findIndex((x) => /reg.exe export HKCU\\Software\\Acme/.test(x)) < rc.findIndex((x) => /reg.exe delete HKCU\\Software\\Acme/.test(x)), 'export before delete');
   const ur = await lo.undo(bk, cr.ts, { run: fr }); assert.strictEqual(ur.restored, 3); assert.ok(rc.some((x) => /reg.exe import/.test(x)) && rc.some((x) => /schtasks.exe \/Create/.test(x))); assert.strictEqual(lo.lastBackup(bk), cr.ts); ok('leftovers: scan finds right items, refuses protected ones, backup before delete, undo');
   // ---- fixes ----
-  assert.strictEqual(fixes.list().length, 10);
+  assert.strictEqual(fixes.list().length, 12);
   const ctx = { isAdmin: async () => false, ps: async () => ({ ok: true, err: '' }), psJson: async () => null, run: async () => ({ ok: true, out: '' }), env: {} };
   const g = await fixes.fix('wu', ctx); assert.strictEqual(g.needsAdmin, true); ok('fixes: admin gate');
   const cu = await fixes.check('audio', ctx); assert.ok(cu && cu.id === 'audio'); ok('fixes: check never throws');
+  const log = []; const actx = { isAdmin: async () => true, run: async (e, a) => { log.push(e + ' ' + a.join(' ')); return { ok: true, out: '' }; }, ps: async (c) => { log.push('ps ' + c); return { ok: true, out: '', err: '' }; }, psJson: async () => null, env: { ProgramData: path.join(root, 'pd') } };
+  const nr = await fixes.fix('netreset', actx); assert.ok(nr.ok && nr.after === 'reboot'); assert.ok(log.includes('netsh.exe winsock reset') && log.includes('netsh.exe int ip reset'));
+  const ix = await fixes.fix('index', actx); assert.ok(ix.ok && log.some((l) => /Stop-Service -Name WSearch.*SetupCompletedSuccessfully -Value 0.*Start-Service/.test(l)));
+  assert.strictEqual((await fixes.fix('netreset', { ...actx, isAdmin: async () => false })).needsAdmin, true); ok('fixes: network reset and index rebuild commands, admin gate');
   // ---- i18n coverage ----
   global.window = {}; require('../renderer/i18n.js'); const I = window.I18N; assert.strictEqual(Object.keys(I.en).length, Object.keys(I.ar).length);
   for (const k of Object.keys(I.en)) assert.ok(k in I.ar, 'ar missing ' + k); for (const k of Object.keys(I.ar)) assert.ok(k in I.en, 'en missing ' + k);

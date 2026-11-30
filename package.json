@@ -1,7 +1,7 @@
 {
   "name": "bplus-windows-tweaks",
   "productName": "B+ Windows Tweaks",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Analysis-based Windows cleaner and optimizer",
   "main": "main.js",
   "author": "Bplus Software",

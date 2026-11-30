@@ -949,7 +949,17 @@ en: {
  "vs_r_location": "Sits in a place where unwanted programs often land (Downloads, Temp, AppData)",
  "vs_r_persist_startup": "It starts automatically with Windows",
  "vs_r_persist_selfAdd": "The script adds itself to startup or scheduled tasks",
- "vs_r_badSig": "The digital signature is not valid ({s})"
+ "vs_r_badSig": "The digital signature is not valid ({s})",
+ "pb_t_netreset": "Reset the network stack",
+ "pb_d_netreset": "Checks the connection, then resets Windows network components.",
+ "pb_c_netreset": "Reset the Windows network components (winsock and TCP/IP)? The connection drops for a few seconds, a fixed IP address, custom DNS or VPN settings may be lost, and a restart is needed. Wi-Fi passwords are kept.",
+ "pb_t_index": "Rebuild the search index",
+ "pb_d_index": "Checks the search service and the size of the index.",
+ "pb_c_index": "Ask Windows to rebuild the search index? Search can be slow and the disk busy for a while, maybe hours on a slow PC. Your files are not touched.",
+ "pb_f_idxSize": "Search index size: {n} MB",
+ "pb_s_winsock": "Winsock reset",
+ "pb_s_ipReset": "TCP/IP reset",
+ "pb_s_idxReset": "Search index rebuild requested. Windows rebuilds it in the background"
 
 },
 ar: {
@@ -1902,7 +1912,17 @@ ar: {
  "vs_r_location": "يقع في مكان تصل إليه البرامج غير المرغوبة كثيرًا (التنزيلات أو المؤقتة أو AppData)",
  "vs_r_persist_startup": "يعمل تلقائيًا مع ويندوز",
  "vs_r_persist_selfAdd": "يضيف السكربت نفسه إلى بدء التشغيل أو المهام المجدولة",
- "vs_r_badSig": "التوقيع الرقمي غير صالح ({s})"
+ "vs_r_badSig": "التوقيع الرقمي غير صالح ({s})",
+ "pb_t_netreset": "إعادة ضبط مكونات الشبكة",
+ "pb_d_netreset": "يفحص الاتصال ثم يعيد ضبط مكونات الشبكة في ويندوز.",
+ "pb_c_netreset": "هل تريد إعادة ضبط مكونات الشبكة في ويندوز (winsock وTCP/IP)؟ ينقطع الاتصال لثوانٍ، وقد تضيع إعدادات عنوان IP الثابت أو DNS المخصص أو VPN، ويلزم إعادة التشغيل. كلمات سر الواي فاي تبقى.",
+ "pb_t_index": "إعادة بناء فهرس البحث",
+ "pb_d_index": "يفحص خدمة البحث وحجم الفهرس.",
+ "pb_c_index": "هل تريد أن يعيد ويندوز بناء فهرس البحث؟ قد يبطؤ البحث ويشتغل القرص كثيرًا لفترة، وقد تصل إلى ساعات في جهاز بطيء. ملفاتك لا تُمس.",
+ "pb_f_idxSize": "حجم فهرس البحث: {n} ميغابايت",
+ "pb_s_winsock": "أُعيد ضبط winsock",
+ "pb_s_ipReset": "أُعيد ضبط TCP/IP",
+ "pb_s_idxReset": "طُلبت إعادة بناء الفهرس. يعيد ويندوز بناءه في الخلفية"
 
 }
 };
