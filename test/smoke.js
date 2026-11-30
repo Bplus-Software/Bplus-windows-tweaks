@@ -33,6 +33,19 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
     if (MODE === 'second') { await launch(['--force-delete', 'C:\\Users\\x\\a.txt', 'C:\\Users\\x\\b.txt']); await sleep(2500); const mid = titles(); await launch(['--secure-wipe', 'C:\\Users\\x\\c.txt']); await sleep(2500); const after = titles(); if (mid.length !== before.length + 1) errors.push('right-click did not open exactly one small window'); if (after.length !== mid.length + 1) errors.push('wipe window missing'); return finish(JSON.stringify({ before, mid, after })); }
     await launch([]); await sleep(2500); const after = titles(); if (!after.some((x) => /index\.html/.test(x))) errors.push('plain launch did not open the main window'); return finish(JSON.stringify({ before, after }));
   }
+  if (MODE === 'shot') { // screenshot of the problems page with mocked results, to inspect the layout (found / ok / could not tell / after a fix)
+    const wc = wins[0].webContents; const out = process.env.SMOKE_SHOT || '/tmp/problems.png';
+    await wc.executeJavaScript(`window.__mock = (ch, id) => { if (ch === 'pb:list') return [{id:'slow',adv:false,admin:false},{id:'disk',adv:false,admin:false},{id:'net',adv:false,admin:false},{id:'audio',adv:false,admin:true},{id:'bt',adv:false,admin:true},{id:'print',adv:false,admin:true},{id:'icons',adv:false,admin:false},{id:'search',adv:true,admin:true}];
+      if (ch === 'pb:check') return id === 'slow' ? {id, found:true, facts:[{k:'startup',p:{n:14}},{k:'mem',p:{n:91}}]} : id === 'disk' ? {id, found:false, facts:[{k:'junk',p:{n:120}}]} : id === 'net' ? {id, found:true, facts:[{k:'pingOk'},{k:'dnsFail'}]} : id === 'audio' ? {id, found:false, unknown:true, facts:[]} : id === 'bt' ? {id, found:false, unknown:true, facts:[{k:'svcMissing'}]} : id === 'print' ? {id, found:true, facts:[{k:'svcRunning'},{k:'jobs',p:{n:3}}]} : id === 'icons' ? {id, found:true, facts:[{k:'cache',p:{n:12}}]} : {id, found:false, facts:[{k:'svcRunning'}]};
+      if (ch === 'pb:fix') return {id, ok:true, steps:[{k:'iconsCleared',ok:true,p:{n:4,bad:0}},{k:'explorerBack',ok:true}]};
+      return null; }; go('problems')`); await sleep(800);
+    await wc.executeJavaScript("[...document.querySelectorAll('#main .card .pb-it')].forEach((r)=>r.querySelector('button').click())"); await sleep(1200);
+    await wc.executeJavaScript("document.querySelectorAll('#main .pb-it')[6].querySelectorAll('button')[0].click()"); await sleep(400); // icons: Fix -> confirm
+    await wc.executeJavaScript("(document.querySelector('#modal button:not(.sec)')||{click(){}}).click()"); await sleep(1200);
+    const txt = await wc.executeJavaScript("document.getElementById('main').innerText"); if (/null/.test(txt)) errors.push('the page shows the text null'); 
+    const tagW = await wc.executeJavaScript("Math.max(...[...document.querySelectorAll('.pb-tag')].map((t)=>t.getBoundingClientRect().width))"); if (tagW > 140) errors.push('badge stretched: ' + tagW);
+    fs.writeFileSync(out, (await wc.capturePage()).toPNG()); await wc.executeJavaScript("document.getElementById('main').scrollTo(0, 99999); window.scrollTo(0, 99999)"); await sleep(300); fs.writeFileSync(out.replace('.png', '-bottom.png'), (await wc.capturePage()).toPNG()); return finish(JSON.stringify({ tagW, shot: out }));
+  }
   if (MODE === 'main') {
     if (wins.length !== 1) errors.push('expected 1 window, got ' + wins.length);
     const wc = wins[0].webContents;

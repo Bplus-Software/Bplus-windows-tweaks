@@ -66,6 +66,10 @@ const body = (buf) => ({ ok: true, status: 200, headers: { get: () => String(buf
   assert.strictEqual(cr.done, 3); assert.strictEqual(cr.failed, 3); assert.deepStrictEqual(trashed, []);
   assert.ok(rc.findIndex((x) => /reg.exe export HKCU\\Software\\Acme/.test(x)) < rc.findIndex((x) => /reg.exe delete HKCU\\Software\\Acme/.test(x)), 'export before delete');
   const ur = await lo.undo(bk, cr.ts, { run: fr }); assert.strictEqual(ur.restored, 3); assert.ok(rc.some((x) => /reg.exe import/.test(x)) && rc.some((x) => /schtasks.exe \/Create/.test(x))); assert.strictEqual(lo.lastBackup(bk), cr.ts); ok('leftovers: scan finds right items, refuses protected ones, backup before delete, undo');
+  // psJson must wrap the script: a trailing foreach cannot be piped in Windows PowerShell (this broke sound, printer and Bluetooth checks in 0.3.5)
+  { const cp = require('child_process'); const oe = cp.execFile; let seen = null; cp.execFile = (f, a, o, cb) => { seen = a; cb(null, '{"a":1}', ''); };
+    delete require.cache[require.resolve('../lib/win')]; const w2 = require('../lib/win'); const j = await w2.psJson('foreach($n in 1){ [pscustomobject]@{a=$n} }', { force: true }); cp.execFile = oe; delete require.cache[require.resolve('../lib/win')];
+    assert.deepStrictEqual(j, { a: 1 }); const cmd = seen[seen.length - 1]; assert.ok(/^& \{ foreach\(\$n in 1\)\{.*\n\} \| ConvertTo-Json/s.test(cmd), cmd); ok('psJson wraps the script in & { } before piping'); }
   // ---- fixes ----
   assert.strictEqual(fixes.list().length, 12);
   const ctx = { isAdmin: async () => false, ps: async () => ({ ok: true, err: '' }), psJson: async () => null, run: async () => ({ ok: true, out: '' }), env: {} };

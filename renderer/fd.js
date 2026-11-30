@@ -5,6 +5,8 @@ const q = new URLSearchParams(location.search);
 const lang = q.get('lang') === 'ar' ? 'ar' : 'en';
 const T = (k) => (I18N[lang][k] != null ? I18N[lang][k] : (I18N.en[k] != null ? I18N.en[k] : k));
 document.documentElement.lang = lang; document.documentElement.dir = I18N[lang].dir || (lang === 'ar' ? 'rtl' : 'ltr');
+// DOM replaceChildren()/append() turn a null into the text "null" (this showed as "nullnull" in 0.3.5): drop empty values first.
+for (const fn of ['replaceChildren', 'append']) { const o = Element.prototype[fn]; Element.prototype[fn] = function (...k) { return o.apply(this, k.flat().filter((x) => x != null && x !== false)); }; }
 if (q.get('theme') === 'light') document.body.classList.add('light');
 const bridge = window.api;
 const H = (tag, attrs, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) { if (k === 'onclick') e.onclick = v; else if (v != null && v !== false) e.setAttribute(k, v); } for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c))); return e; };

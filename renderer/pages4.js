@@ -15,7 +15,7 @@ async function problemsPage(m) {
       const r = await call('pb:check', p.id); busy = false; shown(r);
     }
     function shown(r, extra) {
-      const facts = (r.facts || []).map((f) => h('span', { style: 'direction:rtl' }, '\u2022 ' + fact(f)));
+      const facts = (r.facts || []).map((f) => h('span', {}, '\u2022 ' + fact(f)));
       const state2 = r.error || r.unknown ? 'unknown' : r.found ? 'found' : 'ok';
       out.replaceChildren(head(), state2 === 'found' ? h('span', { class: 'wr' }, T('pb_found')) : state2 === 'ok' ? h('span', { class: 'ok' }, '\u2713 ' + T('pb_ok')) : h('span', { class: 'muted' }, T('pb_unknown')), ...facts, r.note ? h('span', {}, T('pb_n_' + r.note)) : null, extra || null);
       btns.replaceChildren(r.found ? h('button', { onclick: () => fix(r) }, T('pb_fix')) : null, h('button', { class: 'sec', onclick: check }, T('pb_again')));
@@ -30,7 +30,7 @@ async function problemsPage(m) {
       if (x.needsAdmin) { out.replaceChildren(head(), h('span', { class: 'wr' }, T('pb_needAdmin'))); btns.replaceChildren(h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))); return; }
       const steps = (x.steps || []).map((s) => h('span', { class: s.ok ? 'ok' : 'wr' }, (s.ok ? '\u2713 ' : '\u2717 ') + T('pb_s_' + s.k).replace('{n}', s.p && s.p.n != null ? s.p.n : '').replace('{bak}', s.p && s.p.bak || '').replace('{bad}', s.p && s.p.bad != null ? s.p.bad : '') + (s.detail ? ' (' + s.detail + ')' : '')));
       const tail = [x.restorePoint ? h('span', { class: 'muted' }, T('pb_rp')) : null, x.after === 'reboot' ? h('span', { class: 'wr' }, T('pb_reboot')) : null, h('span', { class: 'muted' }, x.ok ? T('pb_tryNow') : T('pb_stillBad'))];
-      out.replaceChildren(head(), h('b', { class: x.ok ? 'ok' : 'wr' }, x.ok ? T('pb_doneTry') : T('pb_notDone')), ...steps, ...tail);
+      out.replaceChildren(head(), h('span', { class: (x.ok ? 'ok' : 'wr') + ' pb-res' }, x.ok ? T('pb_doneTry') : T('pb_notDone')), ...steps, ...tail);
       btns.replaceChildren(h('button', { class: 'sec', onclick: check }, T('pb_again')));
     }
     ctl[p.id] = { check, busy: () => busy };

@@ -3,6 +3,8 @@ const $ = (s) => document.querySelector(s);
 const state = { page: 'dashboard', lang: 'en', boot: null, sys: null, scan: null, sel: {}, opt: null, preset: 'custom', optSel: {} };
 const T = (k) => (I18N[state.lang][k] != null ? I18N[state.lang][k] : (I18N.en[k] != null ? I18N.en[k] : k));
 
+// DOM replaceChildren()/append() turn a null into the text "null" (this showed as "nullnull" in 0.3.5): drop empty values first.
+for (const fn of ['replaceChildren', 'append']) { const o = Element.prototype[fn]; Element.prototype[fn] = function (...k) { return o.apply(this, k.flat().filter((x) => x != null && x !== false)); }; }
 function h(tag, attrs, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -59,7 +61,7 @@ function pioSettings() {
 const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mBadLetter'], [/^Could not free memory$/, 'mRamFail'], [/^Could not read the drive status.*$/, 'mReadFail'], [/^Already running$/, 'mRunning'], [/^Scheduled for the next restart$/, 'badScheduled'], [/^DNS cache flushed$/, 'mDns'], [/^Windows finished \(exit 0\)$/, 'mWinOk'], [/^Windows reported an error \(exit (\d+)\)$/, 'mWinErr'], [/^Creating a restore point\.\.\.$/, 'mRestorePt'], [/^Scanning folders: (\d+) files$/, 'mScan'], [/^1\/3 Flushing DNS cache$/, 'mNet1'], [/^2\/3 Resetting Winsock$/, 'mNet2'], [/^3\/3 Resetting TCP\/IP$/, 'mNet3'], [/^Signature check failed$/, 'pioSigFail'], [/^Cancelled or needs administrator$/, 'pioCancel'], [/^Installation did not complete$/, 'pioIncomplete'], [/^Uninstaller not found$/, 'pioNoUn'], [/^Checksum mismatch, file removed$/, 'pioHash'], [/^Download failed: .*$/, 'pioDl'], [/^Done$/, 'mDone'], [/^Measuring fragmentation\.\.\.$/, 'mMeasure'], [/^Starting\.\.\.?.*$/, 'jobStarting']];
 function M(s) { if (typeof s !== 'string') return s; for (const [re, k] of MSG) { const m = s.match(re); if (m) return T(k).replace('{n}', m[1] || ''); } return s; }
 function tmsg(r) { if (r && typeof r === 'object') { if (Array.isArray(r)) r.forEach(tmsg); else if (typeof r.msg === 'string') r.msg = M(r.msg); } return r; }
-const call = (ch, ...a) => window.api.invoke(ch, ...a).then(tmsg);
+const call = (ch, ...a) => (window.__mock ? Promise.resolve(window.__mock(ch, ...a)) : window.api.invoke(ch, ...a).then(tmsg)); // __mock exists only in the smoke test
 const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['problems', 'apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['guard', 'forcedel', 'restore', 'settings']]];
 const pages = groups.flatMap((g) => g[1]);
 const navName = (p) => T('nav_' + p);
