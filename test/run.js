@@ -132,5 +132,21 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
     for (const k of ['on', 'off', 'failed']) assert.ok(I.ar['g_def_' + k]);
   }
   { const mj = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8'), ap = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8'); assert.ok(mj.includes("'https://github.com/Bplus-Software'")); assert.ok(!/ko-fi/i.test(mj + ap)); for (const r of ['Bplus-media-player', 'Bplus-Offline-Share', 'Bplus-windows-tweaks', 'Bplus-Cad-Tools', 'Bplus-Downloader']) assert.ok(ap.includes("'" + r + "'"), r); }
+  { // right-click command line: Chromium moves and adds switches, only real absolute paths count
+    const fa = require('../lib/fdargs'), P = (a) => JSON.stringify(fa.parse(a));
+    assert.strictEqual(P(['C:\\App\\x.exe', '--force-delete', 'D:\\a b\\c.txt']), JSON.stringify([{ mode: 'force', path: 'D:\\a b\\c.txt' }]));
+    assert.strictEqual(P(['C:\\App\\x.exe', '--force-delete', '--allow-file-access-from-files', 'D:\\a b\\c.txt']), JSON.stringify([{ mode: 'force', path: 'D:\\a b\\c.txt' }]), 'reordered argv');
+    assert.strictEqual(P(['C:\\App\\x.exe', '--allow-file-access-from-files', '--secure-wipe', 'E:\\f.bin', '--no-sandbox']), JSON.stringify([{ mode: 'wipe', path: 'E:\\f.bin' }]));
+    assert.strictEqual(P(['C:\\App\\x.exe', '--force-delete', '--allow-file-access-from-files']), '[]', 'a switch is never a path');
+    assert.strictEqual(P(['C:\\App\\x.exe', '--force-delete', 'relative\\x.txt']), '[]');
+    assert.strictEqual(P(['C:\\App\\x.exe', '--force-delete', '\\\\srv\\share\\a.txt']), JSON.stringify([{ mode: 'force', path: '\\\\srv\\share\\a.txt' }]));
+    assert.strictEqual(P(['C:\\App\\x.exe']), '[]'); assert.strictEqual(P(['C:\\App\\x.exe', '--open-startup']), '[]');
+    assert.strictEqual(fa.parse(['C:\\App\\x.exe', '--force-delete', 'D:\\a.txt', 'D:\\b.txt']).length, 2);
+    const I = JSON.parse(JSON.stringify((() => { const ww = {}; new Function('window', fs.readFileSync(path.join(__dirname, '../renderer/i18n.js'), 'utf8'))(ww); return ww.I18N; })())); const fsrc = fs.readFileSync(path.join(__dirname, '../renderer/fd.js'), 'utf8');
+    for (const m of fsrc.matchAll(/T\('(\w+)'\)/g)) assert.ok(I.ar[m[1]] && I.en[m[1]], 'fd key ' + m[1]);
+    for (const m of fsrc.matchAll(/'(fdw_\w+)'/g)) assert.ok(I.ar[m[1]] && I.en[m[1]], 'fd key ' + m[1]);
+    for (const m of fsrc.matchAll(/'(fd_)' \+/g)) void m; assert.ok(I.ar.fd_stopped);
+    const mj = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8'); assert.ok(!mj.includes('fdFromArgv') && mj.includes('openFd(') && /fdw:kill/.test(mj));
+  }
 console.log('ALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

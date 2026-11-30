@@ -16,6 +16,7 @@ const pawnio = require('./lib/pawnio');
 const netdiag = require('./lib/netdiag');
 const guard = require('./lib/guard');
 const shred = require('./lib/shred');
+const fdargs = require('./lib/fdargs');
 const boot = require('./lib/boot');
 const devinfo = require('./lib/devinfo');
 const msapps = require('./lib/msapps');
@@ -38,7 +39,11 @@ const send = (ch, d) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webCont
 app.setAppUserModelId('com.bplussoftware.windowstweaks');
 const POPUP = process.argv.includes('--boot-popup');
 if (!POPUP && !app.requestSingleInstanceLock()) app.quit();
-app.on('second-instance', (_e, argv) => { if (mainWin) { if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); if ((argv || []).includes('--open-startup')) send('nav', 'startup'); fdFromArgv(argv || []); } });
+app.on('second-instance', (_e, argv) => {
+  const items = fdargs.parse(argv || []);
+  if (items.length) { app.whenReady().then(() => openFd(items)); return; } // right-click: only the small window opens
+  app.whenReady().then(() => { const fresh = !mainWin || mainWin.isDestroyed(); showMain(); if (fresh) { if (readSettings().tray) ensureTray(true); startRamTimer(); } if ((argv || []).includes('--open-startup')) send('nav', 'startup'); });
+});
 
 async function autoClean() {
   const { items, store } = await cleaner.scan(['clean']);
@@ -54,16 +59,29 @@ const TL = {
   ar: { open: 'فتح B+ Windows Tweaks', ram: 'تحسين الذاكرة', exit: 'خروج', tip: 'B+ Windows Tweaks', q: 'هل تريد إبقاء البرنامج يعمل بجانب الساعة؟', d: 'إذا أبقيته فسيستمر في الخلفية (يعمل التحسين التلقائي للذاكرة) ويمكنك إغلاقه من الأيقونة الموجودة بجانب الساعة. يمكنك تغيير ذلك من الإعدادات.', keep: 'إبقاؤه بجانب الساعة', quit: 'إغلاقه' },
   en: { open: 'Open B+ Windows Tweaks', ram: 'Free RAM', exit: 'Exit', tip: 'B+ Windows Tweaks', q: 'Keep running next to the clock?', d: 'If you keep it, it stays in the background (automatic RAM optimize works) and you can quit from the icon next to the clock. You can change this in Settings.', keep: 'Keep in tray', quit: 'Quit' }
 };
-// Right-click "force delete" / "secure wipe": paths arrive as command-line arguments and are queued for the page. Nothing is deleted until the user confirms there.
+// Right-click "force delete" / "secure wipe": a small window (not the main window) shows the confirmation, the programs holding the file and the progress. Nothing is deleted until the user confirms there.
 let fdQueue = [];
-function fdFromArgv(argv) {
-  const out = [];
-  for (let i = 0; i < argv.length; i++) { if ((argv[i] === '--force-delete' || argv[i] === '--secure-wipe') && argv[i + 1]) out.push({ mode: argv[i] === '--secure-wipe' ? 'wipe' : 'force', path: argv[i + 1] }); }
-  if (!out.length) return;
-  fdQueue.push(...out);
-  if (mainWin) { if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
-  const tryNav = () => send('nav', 'forcedel');
-  if (mainWin && mainWin.webContents.isLoading()) mainWin.webContents.once('did-finish-load', () => setTimeout(tryNav, 500)); else tryNav();
+const fdWins = new Map(); // webContents id -> { win, mode, items:Set, started }
+function openFd(items) {
+  const mode = items[0].mode;
+  const same = [...fdWins.values()].find((w) => w.mode === mode && !w.started && !w.win.isDestroyed());
+  if (same) { // several selected files arrive as several launches: they share one window until the user confirms
+    const add = items.filter((i) => !same.items.has(i.path)); add.forEach((i) => same.items.add(i.path));
+    if (add.length) same.win.webContents.send('fdw:add', add);
+    if (same.win.isMinimized()) same.win.restore(); same.win.focus(); return;
+  }
+  const w = new BrowserWindow({ width: 640, height: 480, minWidth: 520, minHeight: 200, backgroundColor: '#181a1f', title: 'B+ Windows Tweaks', autoHideMenuBar: true, center: true, show: false,
+    icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  w.setMenu(null);
+  const rec = { win: w, mode, items: new Set(items.map((i) => i.path)), started: false, pids: new Set(), id: w.webContents.id };
+  fdWins.set(rec.id, rec);
+  w.on('closed', () => fdWins.delete(rec.id));
+  w.webContents.on('will-navigate', (e) => e.preventDefault());
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  w.once('ready-to-show', () => { w.show(); w.focus(); });
+  const st = readSettings(); const lang = (st.lang === 'auto' ? (/^ar/i.test(app.getLocale()) ? 'ar' : 'en') : st.lang) === 'ar' ? 'ar' : 'en';
+  w.loadFile(path.join(__dirname, 'renderer', 'fd.html'), { search: new URLSearchParams({ lang, mode, theme: st.theme === 'light' ? 'light' : 'dark' }).toString() });
 }
 const selfDirs = () => [dataDir(), path.dirname(process.execPath)];
 const ctxLabels = () => (tl() === TL.ar ? ['حذف قسري (B+)', 'مسح آمن ونهائي (B+)'] : ['Force delete (B+)', 'Secure wipe (B+)']);
@@ -142,15 +160,16 @@ async function setBootPopup(on) {
 app.whenReady().then(async () => {
   if (process.argv.includes('--auto-clean')) { try { await autoClean(); } catch (e) {} app.quit(); return; }
   if (POPUP) { runBootPopup(); return; }
+  const fdItems = fdargs.parse(process.argv);
+  if (fdItems.length) { openFd(fdItems); setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000); return; } // right-click start: no main window
   createWindow();
-  fdFromArgv(process.argv);
   // Right-click entries (force delete, secure wipe): added once for this user, kept in step with the program path, removable from the page.
   setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx === undefined) { if (await shred.ctxSet(true, process.execPath, ctxLabels())) writeSettings({ ...st, fdCtx: true }); } else if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000);
   setTimeout(() => { tools.cpuTempFast().catch(() => {}); }, 1500); // warm up the temperature reader so the dashboard shows a number quickly
   if (readSettings().tray) ensureTray(true);
   startRamTimer();
 });
-app.on('window-all-closed', () => { if (!POPUP && !(readSettings().tray && !quitting)) app.quit(); });
+app.on('window-all-closed', () => { if (!POPUP && !(readSettings().tray && tray && !quitting)) app.quit(); });
 
 const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...a) => { try { return await fn(...a); } catch (err) { return { error: String((err && err.message) || err) }; } });
 
@@ -327,6 +346,20 @@ h('fd:wipeStop', () => shred.wipeStop());
 h('fd:media', (p) => shred.mediaType(String(p)));
 h('fd:ctxGet', () => shred.ctxStatus());
 h('fd:ctxSet', async (on) => { const ok = await shred.ctxSet(!!on, process.execPath, ctxLabels()); if (ok || !on) writeSettings({ ...readSettings(), fdCtx: !!on }); return ok; });
+// Small right-click window: every call is limited to the paths this window was opened with.
+const fdOwn = (e, p) => { const r = fdWins.get(e.sender.id); return r && r.items.has(p) ? r : null; };
+const fdh = (ch, fn) => ipcMain.handle(ch, async (e, ...a) => { try { return await fn(e, ...a); } catch (err) { return { error: String((err && err.message) || err) }; } });
+fdh('fdw:init', (e) => { const r = fdWins.get(e.sender.id); return r ? { mode: r.mode, items: [...r.items], isWin: win.isWin } : { mode: 'force', items: [] }; });
+fdh('fdw:inspect', async (e, p) => { const r = fdOwn(e, p); if (!r) return { ok: false, reason: 'protBad', path: p }; const i = await shred.inspect(String(p), selfDirs()); if (i.lockers) i.lockers.forEach((l) => r.pids.add(l.pid)); return i; });
+fdh('fdw:closeProc', async (e, pid) => { const r = fdWins.get(e.sender.id); if (!r || !r.pids.has(+pid)) return false; return shred.killProc(+pid); });
+fdh('fdw:media', (e, p) => (fdOwn(e, p) ? shred.mediaType(String(p)) : 'unknown'));
+fdh('fdw:started', (e) => { const r = fdWins.get(e.sender.id); if (r) r.started = true; return true; });
+fdh('fdw:trash', (e, p) => (fdOwn(e, p) ? shred.trash(String(p), selfDirs()) : { ok: false, reason: 'protBad' }));
+fdh('fdw:kill', (e, p) => (fdOwn(e, p) ? shred.killAndDelete(String(p), selfDirs(), (pr) => e.sender.send('fdw:progress', pr)) : { ok: false, reason: 'protBad' }));
+fdh('fdw:wipe', (e, p, passes) => (fdOwn(e, p) ? shred.secureWipe(String(p), +passes, (pr) => e.sender.send('fdw:progress', { stage: 'delete', ...pr }), selfDirs()) : { ok: false, reason: 'protBad' }));
+fdh('fdw:stop', () => { shred.wipeStop(); shred.delStop(); return true; });
+fdh('fdw:fit', (e, h) => { const w = BrowserWindow.fromWebContents(e.sender); if (!w || w.isDestroyed()) return false; const wa = require('electron').screen.getDisplayMatching(w.getBounds()).workArea; const [cw] = w.getContentSize(); w.setContentSize(cw, Math.max(200, Math.min(Math.round(+h || 0), 640, wa.height - 80))); w.center(); return true; });
+fdh('fdw:close', (e) => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.close(); return true; });
 h('guard:scan', () => guard.scan((p) => send('guard:progress', p)));
 h('guard:stop', () => guard.scanStop());
 h('guard:quarantine', (ids) => guard.quarantine(dataDir(), (Array.isArray(ids) ? ids : []).map(String)));
@@ -385,6 +418,6 @@ h('dup:delete', async (paths) => {
 
 // ---- warm the tool lists in the background so the pages open instantly ----
 app.whenReady().then(() => {
-  if (!win.isWin || process.argv.includes('--auto-clean')) return;
+  if (!win.isWin || process.argv.includes('--auto-clean') || fdargs.parse(process.argv).length) return;
   setTimeout(async () => { for (const [k, fn] of [['svc', () => tools.servicesList()], ['task', () => tools.tasksList()], ['ctx', () => tools.ctxList()], ['health', () => tools.diskHealth()]]) { try { await cached(k, fn); } catch (e) {} await new Promise((r) => setTimeout(r, 1500)); } }, 12000);
 });
