@@ -17,14 +17,18 @@ const netdiag = require('./lib/netdiag');
 const guard = require('./lib/guard');
 const shred = require('./lib/shred');
 const fdargs = require('./lib/fdargs');
+const vscan = require('./lib/vscan');
+const crypto = require('crypto');
 const boot = require('./lib/boot');
 const devinfo = require('./lib/devinfo');
 const msapps = require('./lib/msapps');
+const leftovers = require('./lib/leftovers');
+const fixes = require('./lib/fixes');
 
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
 const logFile = () => path.join(dataDir(), 'clean-log.jsonl');
-const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true, ramAuto: 0, bootPopup: false, bootLast: 0, tray: false, trayStart: false, trayAsked: false };
+const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true, updFreq: 'start', updSkip: '', updDownloadOnly: false, updOnClose: false, updLast: 0, ramAuto: 0, bootPopup: false, bootLast: 0, tray: false, trayStart: false, trayAsked: false };
 function readSettings() { try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch (e) { return { ...defaults }; } }
 function writeSettings(s) { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 1)); }
 function logLine(o) { try { fs.appendFileSync(logFile(), JSON.stringify(o) + '\n'); } catch (e) {} }
@@ -84,7 +88,7 @@ function openFd(items) {
   w.loadFile(path.join(__dirname, 'renderer', 'fd.html'), { search: new URLSearchParams({ lang, mode, theme: st.theme === 'light' ? 'light' : 'dark' }).toString() });
 }
 const selfDirs = () => [dataDir(), path.dirname(process.execPath)];
-const ctxLabels = () => (tl() === TL.ar ? ['حذف قسري (B+)', 'مسح آمن ونهائي (B+)'] : ['Force delete (B+)', 'Secure wipe (B+)']);
+const ctxLabels = () => (tl() === TL.ar ? { title: 'B+ Windows Tweaks', force: 'حذف قسري للملف', wipe: 'مسح قسري للملف', scan: 'فحص الفيروسات' } : { title: 'B+ Windows Tweaks', force: 'Force delete file', wipe: 'Force wipe file', scan: 'Scan for viruses' });
 
 const tl = () => { const l = readSettings().lang; return TL[(l === 'auto' ? (/^ar/i.test(app.getLocale()) ? 'ar' : 'en') : l) === 'ar' ? 'ar' : 'en']; };
 function showMain() { if (!mainWin || mainWin.isDestroyed()) { createWindow(); return; } if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
@@ -165,7 +169,7 @@ app.whenReady().then(async () => {
   createWindow();
   // Right-click entries (force delete, secure wipe): added once for this user, kept in step with the program path, removable from the page.
   setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx === undefined) { if (await shred.ctxSet(true, process.execPath, ctxLabels())) writeSettings({ ...st, fdCtx: true }); } else if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000);
-  setTimeout(() => { tools.cpuTempFast().catch(() => {}); }, 1500); // warm up the temperature reader so the dashboard shows a number quickly
+  setTimeout(() => { tools.cpuTempFast().then(() => logLine({ t: Date.now(), tempRead: tools.tempTimings[tools.tempTimings.length - 1] })).catch(() => {}); }, 1500); // warm up the temperature reader so the dashboard shows a number quickly
   if (readSettings().tray) ensureTray(true);
   startRamTimer();
 });
@@ -176,6 +180,7 @@ const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...a) => { try { return awai
 h('app:boot', async () => ({ version: app.getVersion(), locale: app.getLocale(), settings: readSettings(), isWin: win.isWin, exe: process.execPath, dataDir: dataDir() }));
 h('settings:set', (s) => {
   const patch = { ...s };
+  if ('updFreq' in patch && !['start', 'daily', 'weekly'].includes(patch.updFreq)) patch.updFreq = 'start';
   if ('ramAuto' in patch) patch.ramAuto = [0, 5, 10, 30, 60].includes(+patch.ramAuto) ? +patch.ramAuto : 0;
   const cur = { ...readSettings(), ...patch }; writeSettings(cur);
   if ('ramAuto' in patch) startRamTimer();
@@ -258,6 +263,26 @@ h('startup:list', async () => (await startup.list()).filter((e) => e.name !== BO
 h('startup:set', (id, en) => startup.setEnabled(id, !!en));
 h('apps:list', () => apps.list());
 h('apps:uninstall', (id) => apps.uninstall(id));
+// ---- leftovers of a removed program: scan after the uninstaller finished, remove only what the user ticks ----
+let loItems = new Map();
+h('lo:scan', async (key, name) => {
+  let meta = key ? apps.removedMeta(key) : null;
+  if (!meta && typeof name === 'string' && name.trim().length >= 3) meta = { name: name.trim(), publisher: '', installLocation: '' }; // "scan by name" for a program removed earlier
+  if (!meta) return { ok: false, reason: 'noMeta' };
+  const r = await leftovers.scan(meta, { sizeOf: (p) => { try { return fs.statSync(p).isDirectory() ? 0 : fs.statSync(p).size; } catch (e) { return 0; } } });
+  loItems = new Map((r.items || []).map((i) => [i.id, i])); return { ...r, name: meta.name };
+});
+h('lo:clean', async (ids) => {
+  const sel = (Array.isArray(ids) ? ids : []).map((i) => loItems.get(String(i))).filter(Boolean); if (!sel.length) return { done: 0, failed: 0, results: [] };
+  let rp = null; // a restore point first for every removal (files go to the Recycle Bin, registry/services/tasks are also saved to a backup)
+  { prog({ text: 'Creating a restore point...', pct: 0 }); rp = await system.createRestorePoint(); }
+  const r = await leftovers.clean(sel, dataDir(), { trash: (p) => shell.trashItem(p) });
+  for (const x of r.results) if (x.ok) loItems.delete(x.id);
+  logLine({ t: Date.now(), leftovers: { done: r.done, failed: r.failed, restorePoint: !!(rp && rp.ok) } });
+  return { ...r, restorePoint: !!(rp && rp.ok) };
+});
+h('lo:undo', (ts) => leftovers.undo(dataDir(), ts || leftovers.lastBackup(dataDir())));
+h('lo:bin', () => { try { spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
 
 h('disk:big', async (minMB) => { const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100))); lastBig = r.files.map((f) => f.path); return r.files; });
 h('disk:reveal', (p) => { if (lastBig.includes(p)) { shell.showItemInFolder(p); return true; } return false; });
@@ -281,22 +306,72 @@ h('score', async () => {
   return { sys, items: items.items, startupEnabled: st.filter((s) => s.enabled).length, tweaks: tw, ...system.score({ sys, scan: items.items, startupEnabled: st.filter((s) => s.enabled).length, tweaks: tw }) };
 });
 
-h('update:check', async () => {
+// ---- updates: check (manual or by frequency), download with retries, install now / download only / install when the app closes ----
+const UPD_DIR = () => path.join(app.getPath('temp'), 'bplus-wt-update');
+let updFile = null, updPending = false, updStarted = false;
+const relView = (r) => r && { tag: r.tag, notes: r.notes, prerelease: r.prerelease, page: r.page };
+async function doCheck(auto) {
   const s = readSettings();
   const r = await updater.latest(app.getVersion(), s.includePre);
   lastRelease = r.latest;
-  return { current: r.current, newer: r.newer, latest: r.latest && { tag: r.latest.tag, notes: r.latest.notes, prerelease: r.latest.prerelease, page: r.latest.page } };
+  if (auto) writeSettings({ ...readSettings(), updLast: Date.now() });
+  const skipped = !!(r.newer && r.latest && s.updSkip && s.updSkip === r.latest.tag);
+  return { current: r.current, newer: r.newer && !(auto && skipped), skipped, latest: relView(r.latest) };
+}
+h('update:check', () => doCheck(false));
+h('update:auto', async () => { if (!updater.shouldAuto(readSettings())) return { skip: true }; return doCheck(true); }); // by the chosen frequency; a skipped version stays quiet
+h('update:skip', (tag) => { writeSettings({ ...readSettings(), updSkip: String(tag || '') }); return true; });
+h('update:install', async (mode) => {
+  if (!lastRelease) return { error: 'noRelease' };
+  const s = readSettings(); const how = mode === 'now' ? 'now' : s.updDownloadOnly ? 'download' : s.updOnClose ? 'close' : 'now';
+  const stage = (o) => send('update:stage', o);
+  let file;
+  try {
+    stage({ s: 'download', n: 1 });
+    file = await updater.download(lastRelease, UPD_DIR(), (p) => send('update:progress', p), { onTry: (i, n, last) => stage({ s: 'download', n: i, of: n, last: last ? String(last.message || last) : '' }) });
+  } catch (e) { logLine({ t: Date.now(), update: { tag: lastRelease.tag, stage: 'download', error: String(e.message || e) } }); return { error: 'download', detail: String(e.message || e), dir: UPD_DIR() }; }
+  updFile = file; stage({ s: 'verified' });
+  if (how === 'download') { logLine({ t: Date.now(), update: { tag: lastRelease.tag, file, downloaded: true } }); return { ok: true, downloaded: true, file, dir: path.dirname(file) }; }
+  if (how === 'close') { updPending = true; logLine({ t: Date.now(), update: { tag: lastRelease.tag, file, onClose: true } }); return { ok: true, onClose: true, dir: path.dirname(file) }; }
+  return launchUpdate(file);
 });
-h('update:install', async () => {
-  if (!lastRelease) return { error: 'no release' };
-  const file = await updater.download(lastRelease, path.join(app.getPath('temp'), 'bplus-wt-update'), (p) => send('update:progress', p));
-  const started = await updater.install(file);
-  if (!started) return { error: 'The installer could not start (administrator permission was refused). The file is in ' + path.dirname(file) };
-  setTimeout(() => app.quit(), 1500);
-  return { ok: true };
+async function launchUpdate(file) {
+  send('update:stage', { s: 'launch' });
+  const r = await updater.installRetry(file, { openPath: (f) => shell.openPath(f) });
+  logLine({ t: Date.now(), update: { tag: lastRelease && lastRelease.tag, file, ok: r.ok, via: r.via, reason: r.reason, detail: r.detail, rounds: r.rounds } });
+  if (!r.ok) { if (r.reason !== 'cancelled') shell.showItemInFolder(file); return { error: r.reason, detail: r.detail || '', dir: path.dirname(file) }; }
+  updStarted = true;
+  if (r.via !== 'open') setTimeout(() => app.quit(), 1500); // when it was opened by hand the installer closes the app itself
+  return { ok: true, via: r.via };
+}
+h('update:installFile', async () => { if (!updFile || !fs.existsSync(updFile)) return { error: 'noFile' }; updPending = false; return launchUpdate(updFile); }); // retry, or install what "download only" saved
+h('update:cancelOnClose', () => { updPending = false; return true; });
+h('update:openDir', () => shell.openPath(UPD_DIR()));
+// "Install when the app closes": the installer starts as the app quits (the Windows prompt appears then). If it cannot start the file stays in the update folder.
+app.on('before-quit', (e) => {
+  if (!updPending || updStarted || !updFile) return;
+  e.preventDefault(); updStarted = true;
+  updater.installRetry(updFile, { openPath: (f) => shell.openPath(f) }, 1).then((r) => logLine({ t: Date.now(), update: { onCloseResult: r.ok, reason: r.reason } })).finally(() => app.quit());
 });
 h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u) || ['https://github.com/Bplus-Software', 'https://www.facebook.com/share/1Dc1WUNHUF/', 'https://youtube.com/@basem.sadoun', 'mailto:basem.sadoun@gmail.com'].includes(u)) { shell.openExternal(u); return true; } return false; });
 h('open:logs', () => shell.openPath(dataDir()));
+
+// ---- common Windows problems: a check reads only; a fix runs when the user presses the button (advanced ones create a restore point first) ----
+let pbStore = null;
+const pbCtx = () => fixes.realCtx({
+  startupList: () => startup.list(), startupSuggest: async () => boot.suggest(await startup.list()), startupSet: (id, en) => startup.setEnabled(id, en), sysInfo: () => system.info(),
+  cleanScan: async () => { const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates'] }); pbStore = r.store; return { size: r.items.filter((i) => i.safety === 'safe').reduce((a, i) => a + i.size, 0), ids: r.items.filter((i) => i.safety === 'safe').map((i) => i.id) }; },
+  cleanRun: async () => { const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates'] }); const ids = r.items.filter((i) => i.safety === 'safe').map((i) => i.id); return cleaner.clean(ids, r.store, { trash: (p) => shell.trashItem(p), log: logLine }); }
+});
+h('pb:list', () => fixes.list());
+h('pb:check', (id) => fixes.check(String(id), pbCtx()));
+h('pb:fix', async (id) => {
+  const p = fixes.byId(String(id)); if (!p) return { error: 'unknown' };
+  let rp = null; if (p.adv && await win.isAdmin()) { prog({ text: 'Creating a restore point...', pct: 0 }); rp = await system.createRestorePoint(); }
+  const r = await fixes.fix(String(id), pbCtx(), (line) => send('pb:progress', { id, line }));
+  logLine({ t: Date.now(), problem: { id, ok: r.ok, needsAdmin: !!r.needsAdmin, restorePoint: !!(rp && rp.ok), steps: (r.steps || []).map((x) => [x.k, x.ok]) } });
+  return { ...r, restorePoint: !!(rp && rp.ok) };
+});
 
 // ---- registry cleaner ----
 let lastReg = [];
@@ -357,7 +432,30 @@ fdh('fdw:started', (e) => { const r = fdWins.get(e.sender.id); if (r) r.started 
 fdh('fdw:trash', (e, p) => (fdOwn(e, p) ? shred.trash(String(p), selfDirs()) : { ok: false, reason: 'protBad' }));
 fdh('fdw:kill', (e, p) => (fdOwn(e, p) ? shred.killAndDelete(String(p), selfDirs(), (pr) => e.sender.send('fdw:progress', pr)) : { ok: false, reason: 'protBad' }));
 fdh('fdw:wipe', (e, p, passes) => (fdOwn(e, p) ? shred.secureWipe(String(p), +passes, (pr) => e.sender.send('fdw:progress', { stage: 'delete', ...pr }), selfDirs()) : { ok: false, reason: 'protBad' }));
-fdh('fdw:stop', () => { shred.wipeStop(); shred.delStop(); return true; });
+fdh('fdw:stop', () => { shred.wipeStop(); shred.delStop(); vscan.stop(); return true; });
+// "Scan for viruses": our own local checks of the paths this window was opened with. Nothing is deleted; the user can quarantine (restorable) what the result lists.
+fdh('fdw:scan', async (e) => {
+  const r = fdWins.get(e.sender.id); if (!r) return { ok: false, reason: 'protBad' };
+  r.started = true; const all = { ok: true, checked: 0, skipped: 0, unreadable: 0, more: false, found: [], ran: [], notRun: [], hashList: false };
+  for (const p of r.items) {
+    const x = await vscan.scan(p, { tmpDir: app.getPath('temp'), onProgress: (pr) => e.sender.send('fdw:progress', pr) });
+    if (!x.ok) { if (x.reason === 'stopped') return { ok: false, reason: 'stopped' }; all.unreadable++; continue; }
+    all.checked += x.checked; all.skipped += x.skipped; all.unreadable += x.unreadable; all.more = all.more || x.more; all.found.push(...x.found);
+    for (const k of x.ran) if (!all.ran.includes(k)) all.ran.push(k); for (const k of x.notRun) if (!all.notRun.includes(k)) all.notRun.push(k);
+  }
+  r.found = new Map(all.found.map((x) => [x.path, x]));
+  logLine({ t: Date.now(), vscan: { checked: all.checked, found: all.found.length } });
+  return all;
+});
+fdh('fdw:quarantine', async (e, paths) => {
+  const r = fdWins.get(e.sender.id); if (!r || !r.found) return [];
+  const sel = (Array.isArray(paths) ? paths : []).filter((p) => r.found.has(p));
+  const idOf = (p) => 'vs' + crypto.createHash('sha1').update(p).digest('hex').slice(0, 10);
+  guard.addItems(sel.map((p) => ({ id: idOf(p), label: path.basename(p), cat: 'suspicious', acts: [{ t: 'file', orig: p }] })));
+  const res = await guard.quarantine(dataDir(), sel.map(idOf));
+  return sel.map((p, i) => ({ path: p, ok: !!(res[i] && res[i].ok) }));
+});
+fdh('fdw:reveal', (e, p) => { const r = fdWins.get(e.sender.id); if (r && r.found && r.found.has(p)) { shell.showItemInFolder(p); return true; } return false; });
 fdh('fdw:fit', (e, h) => { const w = BrowserWindow.fromWebContents(e.sender); if (!w || w.isDestroyed()) return false; const wa = require('electron').screen.getDisplayMatching(w.getBounds()).workArea; const [cw] = w.getContentSize(); w.setContentSize(cw, Math.max(200, Math.min(Math.round(+h || 0), 640, wa.height - 80))); w.center(); return true; });
 fdh('fdw:close', (e) => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.close(); return true; });
 h('guard:scan', () => guard.scan((p) => send('guard:progress', p)));

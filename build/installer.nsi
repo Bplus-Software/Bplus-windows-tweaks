@@ -41,6 +41,11 @@ Section "Install"
   SetShellVarContext all
   nsExec::Exec 'taskkill /F /IM "${EXE}"'
   Sleep 800
+  ; right-click entries of versions before 0.3.4 (one per action) are removed on install/upgrade; the app writes the single "B+ Windows Tweaks" menu on its first start
+  DeleteRegKey HKCU "Software\Classes\*\shell\BplusForceDelete"
+  DeleteRegKey HKCU "Software\Classes\*\shell\BplusSecureWipe"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusForceDelete"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusSecureWipe"
   ; clean upgrade of program files only (user data lives in %APPDATA%)
   RMDir /r "$INSTDIR"
   SetOutPath "$INSTDIR"
@@ -92,4 +97,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\Classes\*\shell\BplusSecureWipe"
   DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusForceDelete"
   DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusSecureWipe"
+  ; the single sub-menu entry (0.3.4 and later)
+  DeleteRegKey HKCU "Software\Classes\*\shell\BplusTweaks"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusTweaks"
 SectionEnd

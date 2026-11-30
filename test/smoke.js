@@ -9,7 +9,8 @@ const UD = process.env.SMOKE_UD || path.join(tmp, 'ud'); app.setPath('userData',
 const fdargs = require('../lib/fdargs'); const realParse = fdargs.parse;
 const target = path.join(tmp, 'victim', 'a.txt'); fs.mkdirSync(path.dirname(target)); fs.writeFileSync(target, 'x');
 const MODE = process.env.SMOKE_MODE || 'main';
-fdargs.parse = (argv) => ((MODE === 'fd' || (MODE === 'second-fdfirst' && argv === process.argv)) ? [{ mode: process.env.SMOKE_FD || 'force', path: target }] : realParse(argv));
+const scanDir = path.join(tmp, 'scandir'); if (process.env.SMOKE_FD === 'scan') { fs.mkdirSync(scanDir); fs.writeFileSync(path.join(scanDir, 'eicar.com'), require('../lib/vscan').EICAR); fs.writeFileSync(path.join(scanDir, 'fine.txt'), 'hello'); }
+fdargs.parse = (argv) => ((MODE === 'fd' || (MODE === 'second-fdfirst' && argv === process.argv)) ? [{ mode: process.env.SMOKE_FD || 'force', path: process.env.SMOKE_FD === 'scan' ? scanDir : target }] : realParse(argv));
 app.on('web-contents-created', (_e, wc) => {
   wc.on('console-message', (_ev, level, msg, line, src) => { if (level >= 3) errors.push('console: ' + msg + ' @' + path.basename(src || '') + ':' + line); });
   wc.on('render-process-gone', (_ev, d) => errors.push('render gone: ' + d.reason));
@@ -37,10 +38,22 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
     const wc = wins[0].webContents;
     const pages = await wc.executeJavaScript("[].concat(...groups.map((g)=>g[1]))");
     for (const p of pages) { await wc.executeJavaScript(`go('${p}')`); await sleep(900); const n = await wc.executeJavaScript("document.getElementById('main').children.length"); if (!n) errors.push('page empty: ' + p); }
-    return finish('pages opened: ' + pages.length);
+    // dashboard: the temperature card must exist at once (the old loop ended before it was drawn)
+    await wc.executeJavaScript("go('settings')"); await sleep(600);
+    const upd = await wc.executeJavaScript("document.getElementById('main').innerText.length"); if (upd < 200) errors.push('settings page too empty');
+    await wc.executeJavaScript("go('dashboard')"); await sleep(150);
+    const early = await wc.executeJavaScript("!!document.getElementById('tempCard') && !!document.getElementById('tempVal')"); if (!early) errors.push('dashboard: temperature card not there 150 ms after opening');
+    const probs = await wc.executeJavaScript("go('problems'), 0"); await sleep(600);
+    const pc = await wc.executeJavaScript("document.querySelectorAll('#main .card button').length"); if (pc < 3) errors.push('problems page has no buttons');
+    return finish('pages opened: ' + pages.length + ', temp card early: ' + early + ', problem buttons: ' + pc);
   }
   if (wins.length !== 1) errors.push('expected only the small window, got ' + wins.length);
   const wc = wins[0].webContents; await sleep(1500);
+  if (process.env.SMOKE_FD === 'scan') {
+    await sleep(3500); const txt = await wc.executeJavaScript("document.body.innerText"); const btns = await wc.executeJavaScript("[...document.querySelectorAll('#fdBtns button')].map(b=>b.textContent)");
+    if (!/eicar/i.test(txt)) errors.push('scan result does not list the EICAR file'); if (/fine\.txt/.test(txt)) errors.push('clean file listed as suspicious'); if (btns.length < 2) errors.push('scan: no quarantine button');
+    return finish(JSON.stringify({ btns, text: txt.slice(0, 400) }));
+  }
   const t1 = await wc.executeJavaScript("document.getElementById('fdTitle').textContent");
   const b1 = await wc.executeJavaScript("[...document.querySelectorAll('#fdBtns button')].map(b=>b.textContent)");
   const h1 = wins[0].getContentSize()[1];

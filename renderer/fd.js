@@ -10,7 +10,7 @@ const bridge = window.api;
 const H = (tag, attrs, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs || {})) { if (k === 'onclick') e.onclick = v; else if (v != null && v !== false) e.setAttribute(k, v); } for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c))); return e; };
 const fmtSize = (n) => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
 const $title = document.getElementById('fdTitle'), $body = document.getElementById('fdBody'), $btns = document.getElementById('fdBtns');
-const S = { mode: q.get('mode') === 'wipe' ? 'wipe' : 'force', items: [], phase: 'look', passes: 1, cur: null };
+const S = { mode: ['wipe', 'scan'].includes(q.get('mode')) ? q.get('mode') : 'force', items: [], phase: 'look', passes: 1, cur: null };
 const closeWin = () => bridge.invoke('fdw:close');
 const mk = (path) => ({ path, info: null, media: null, msg: null, ok: false, pct: 0, stage: '', cnt: null, closed: false });
 
@@ -130,9 +130,58 @@ async function run() {
   S.phase = 'result'; draw();
 }
 
-bridge.on('fdw:add', (list) => { const add = (list || []).filter((x) => !S.items.find((i) => i.path === x.path)).map((x) => mk(x.path)); if (!add.length || S.phase === 'run' || S.phase === 'result') return; S.items.push(...add); lookAll(add); if (S.phase === 'confirm') { S.phase = 'look'; draw(); } });
+bridge.on('fdw:add', (list) => { if (S.mode === 'scan') return; const add = (list || []).filter((x) => !S.items.find((i) => i.path === x.path)).map((x) => mk(x.path)); if (!add.length || S.phase === 'run' || S.phase === 'result') return; S.items.push(...add); lookAll(add); if (S.phase === 'confirm') { S.phase = 'look'; draw(); } });
+// ---- "Scan for viruses" mode: our own local checks. It never deletes; the user may quarantine what is listed (restorable from the Quick virus scan page). ----
+const vsReason = (f) => { let t = T('vs_r_' + f.id + (f.p && f.p.k ? '_' + f.p.k : '')); for (const [k, v] of Object.entries(f.p || {})) t = t.replace('{' + k + '}', String(v)); return t; };
+const vsName = (p) => String(p).split(/[\\/]/).pop();
+const VS = { sel: new Set(), res: null, done: null };
+function vsProgress(st, paths) {
+  $title.textContent = T('vs_title');
+  $body.replaceChildren(...paths.map((p) => pathCard({ path: p }, [])), H('div', { class: 'fdc' }, H('div', { class: 'bar' + (st.total ? '' : ' ind') }, H('i', { style: 'width:' + (st.total ? Math.round(100 * st.done / st.total) : 0) + '%' })),
+    H('div', { class: 'muted' }, st.total ? T('vs_nOfN').replace('{a}', st.done).replace('{b}', st.total) : T('vs_preparing')), H('p', { class: 'muted', style: 'font-size:12px' }, T('vs_local'))));
+  $btns.replaceChildren(H('button', { class: 'sec', onclick: () => bridge.invoke('fdw:stop') }, T('fdw_stop')));
+  fit();
+}
+function vsResult() {
+  const r = VS.res; const found = r.found;
+  $title.textContent = found.length ? T('vs_foundN').replace('{n}', found.length) : T('vs_none');
+  const lim = [H('p', { style: 'margin:0 0 6px' }, T('vs_checked').replace('{n}', r.checked)), H('p', { class: 'muted', style: 'margin:0 0 6px' }, T('vs_ranLine') + ' ' + r.ran.map((k) => T('vs_chk_' + k)).join(lang === 'ar' ? '\u060C ' : ', ')),
+    r.notRun.length ? H('p', { class: 'wr', style: 'margin:0 0 6px' }, T('vs_notRun') + ' ' + r.notRun.map((k) => T('vs_chk_' + k)).join(lang === 'ar' ? '\u060C ' : ', ')) : null,
+    H('p', { class: 'muted', style: 'margin:0 0 6px' }, T('vs_noDb')),
+    r.more ? H('p', { class: 'wr', style: 'margin:0 0 6px' }, T('vs_more')) : null, r.unreadable ? H('p', { class: 'muted', style: 'margin:0 0 6px' }, T('vs_unreadable').replace('{n}', r.unreadable)) : null,
+    H('p', { class: 'muted', style: 'margin:0' }, found.length ? T('vs_notVerdict') : T('vs_noneNote'))];
+  const items = found.map((f) => H('div', { class: 'fdc' },
+    H('div', { class: 'row', style: 'justify-content:space-between;align-items:center' }, H('label', { class: 'row', style: 'gap:8px;margin:0' }, H('input', { type: 'checkbox', checked: VS.sel.has(f.path) ? 'checked' : null, onchange: (e) => { if (e.target.checked) VS.sel.add(f.path); else VS.sel.delete(f.path); } }), H('b', {}, vsName(f.path))), H('span', { class: 'vtag v-' + f.level }, T('vs_lv_' + f.level))),
+    H('bdi', { class: 'fp', style: 'font-weight:400;font-size:12px;color:var(--mu)' }, f.path),
+    ...f.flags.map((x) => H('div', { class: 'muted', style: 'font-size:12.5px' }, '\u2022 ' + vsReason(x))),
+    H('div', { class: 'row', style: 'margin-top:6px' }, H('button', { class: 'sec', style: 'padding:4px 12px;font-size:12px', onclick: () => bridge.invoke('fdw:reveal', f.path) }, T('vs_reveal')))));
+  const msgs = VS.done ? [H('p', { class: VS.done.bad ? 'wr' : 'ok' }, VS.done.text)] : [];
+  $body.replaceChildren(...(found.length ? [H('p', { class: 'muted', style: 'margin:0 0 8px' }, T('vs_intro'))] : []), ...items, ...msgs, H('div', { class: 'fdc' }, ...lim.filter(Boolean)));
+  $btns.replaceChildren(...(found.length ? [H('button', { onclick: vsQuarantine }, T('vs_quar'))] : []), H('button', { class: found.length ? 'sec' : '', onclick: closeWin }, T('fdw_closeWin')));
+  fit();
+}
+async function vsQuarantine() {
+  const paths = [...VS.sel]; if (!paths.length) { VS.done = { text: T('vs_pickFirst'), bad: true }; return vsResult(); }
+  const out = await bridge.invoke('fdw:quarantine', paths); const ok = (out || []).filter((x) => x.ok).map((x) => x.path), bad = (out || []).length - ok.length;
+  VS.res.found = VS.res.found.filter((f) => !ok.includes(f.path)); ok.forEach((p) => VS.sel.delete(p));
+  VS.done = { text: T('vs_quarDone').replace('{n}', ok.length) + (bad ? ' ' + T('vs_quarBad').replace('{n}', bad) : ''), bad: !!bad }; vsResult();
+}
+async function scanMode() {
+  S.phase = 'run'; const paths0 = (await bridge.invoke('fdw:init')).items || []; vsProgress({ done: 0, total: 0 }, paths0);
+  await new Promise((r) => setTimeout(r, 900)); // right-click on several items starts several launches: let them join this window first
+  const init = await bridge.invoke('fdw:init'); const paths = init.items || paths0; const st = { done: 0, total: 0 };
+  const off = bridge.on('fdw:progress', (p) => { if (p.total) { st.done = p.done; st.total = p.total; } vsProgress(st, paths); });
+  vsProgress(st, paths);
+  const r = await bridge.invoke('fdw:scan'); off();
+  if (!r || !r.ok) { $title.textContent = T(r && r.reason === 'stopped' ? 'vs_stopped' : 'vs_failed'); $body.replaceChildren(...paths.map((p) => pathCard({ path: p }, []))); $btns.replaceChildren(H('button', { onclick: closeWin }, T('fdw_closeWin'))); fit(); return; }
+  VS.res = r; for (const f of r.found) if (f.level === 'strong') VS.sel.add(f.path);
+  S.phase = 'result'; vsResult();
+}
+
 (async () => {
   draw();
-  const init = await bridge.invoke('fdw:init'); S.mode = init.mode === 'wipe' ? 'wipe' : 'force';
+  const init = await bridge.invoke('fdw:init');
+  if (init.mode === 'scan') { S.mode = 'scan'; return scanMode(); }
+  S.mode = init.mode === 'wipe' ? 'wipe' : 'force';
   S.items = (init.items || []).map(mk); await lookAll(S.items);
 })();
