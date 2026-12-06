@@ -214,7 +214,7 @@ async function gamePage(m) {
   if (!r || r.error) { out.replaceChildren(errBox(r)); return; }
   const sel = {}; let power = true;
   function draw() {
-    if (r.active) { out.replaceChildren(h('div', { class: 'card' }, h('h3', {}, T('gameOn')), h('button', { onclick: async () => { const x = await call('game:stop'); toast(T('gameRestored') + ': ' + (x.reopened || 0)); go('game'); } }, T('gameStop')))); return; }
+    if (r.active) { out.replaceChildren(h('div', { class: 'card' }, h('h3', {}, T('gameOn')), h('button', { onclick: async () => { const x = await call('game:stop'); toast(x && x.ok === false && !x.none ? T('failed') + ' (' + T('gamePower') + ')' : T('gameRestored') + ': ' + ((x && x.reopened) || 0), x && x.ok === false ? 9000 : undefined); go('game'); } }, T('gameStop')))); return; }
     out.replaceChildren(...[...r.apps.map((a) => item(a.title, a.name + '  |  ' + a.mb + ' MB', h('input', { type: 'checkbox', checked: !!sel[a.id], onchange: (e) => (sel[a.id] = e.target.checked) }))),
       r.apps.length ? null : h('p', { class: 'muted' }, T('none')),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => (power = e.target.checked) }), T('gamePower')),
@@ -450,7 +450,7 @@ async function msAppsPage(m) {
     h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, T('msAppsTitle')), harmfulApps.length ? h('div', {}, ...harmfulApps.map(appRow)) : h('p', { class: 'muted' }, T('msNoApps')), p0(T('msAppsNote'))),
     h('details', { style: 'margin-bottom:12px' }, h('summary', {}, T('msAdvanced')),
       h('div', { class: 'card', style: 'margin-top:8px' }, ...r.edge.filter((e) => !e.harmful).map(lab), ...otherApps.map(appRow))),
-    h('div', { class: 'row' }, goBtn, h('button', { class: 'sec', onclick: async () => { const x = await call('opt:undoLast'); toast(x && x.none ? T('none') : T('msUndone')); setTimeout(() => go('msapps'), 800); } }, T('undoLast'))), msg);
+    h('div', { class: 'row' }, goBtn, h('button', { class: 'sec', onclick: async () => { const x = await call('opt:undoLast'); toast(x && x.none ? T('none') : x && x.ok ? T('msUndone') : T('failed'), x && x.ok ? undefined : 9000); setTimeout(() => go('msapps'), 800); } }, T('undoLast'))), msg);
   function p0(t) { return h('p', { class: 'muted', style: 'font-size:12px' }, t); }
 }
 

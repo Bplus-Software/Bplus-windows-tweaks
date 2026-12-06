@@ -292,7 +292,7 @@ h('shred:pick', async () => {
   const r = await dialog.showOpenDialog(mainWin, { properties: ['openFile', 'multiSelections'] });
   return r.canceled ? [] : r.filePaths;
 });
-h('shred:run', async (files) => { let n = 0, bytes = 0; const l = files || []; for (const f of l) { prog({ text: path.basename(f), pct: n / Math.max(1, l.length) }); try { bytes += await cleaner.shred(f); n++; } catch (e) {} } return { n, bytes }; });
+h('shred:run', async (files) => { let n = 0, bad = 0, bytes = 0; const l = files || []; for (const f of l) { prog({ text: path.basename(f), pct: (n + bad) / Math.max(1, l.length) }); try { bytes += await cleaner.shred(f); n++; } catch (e) { bad++; } } return { n, bytes, failed: bad }; });
 
 h('restore:list', async () => (await system.restoreList()) || []);
 h('restore:create', () => system.createRestorePoint());

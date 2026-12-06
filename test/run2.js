@@ -143,6 +143,10 @@ const body = (buf) => ({ ok: true, status: 200, headers: { get: () => String(buf
   { const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'fixes.js'), 'utf8') + fs.readFileSync(path.join(__dirname, '..', 'lib', 'svc.js'), 'utf8'); for (const bad of ['Remove-Printer ', 'Remove-PrinterDriver', 'Remove-PrinterPort', 'pnputil', 'printui', 'Control\\\\Print', 'spool\\\\PRINTERS', 'Remove-Item', 'Add-Printer']) assert.ok(!src.includes(bad), 'forbidden in fixes: ' + bad); ok('fixes never remove printers, drivers, ports or spool files'); }
   // 11. the optimizer undo uses the same helper (config then start, read back)
   { const w = fakeWin({ ...base(), Spooler: { type: 'disabled', state: 'Stopped' } }); const r = await svc.restore('Spooler', 'auto', w); assert.ok(r.ok && w.S.Spooler.state === 'Running'); ok('restore uses the helper'); }
+  // ---- undo never reports success for a step that failed, and keeps its record (0.3.7) ----
+  { const o2 = require('./../lib/optimize'); const d = path.join(root, 'undo1'); o2.recordUndo(d, 'x', [{ type: 'reg', key: 'HKCU\\Software\\X', name: 'a', prev: null }, { type: 'power', prev: 'abc' }]);
+    const r = await o2.undoLast(d); assert.strictEqual(r.ok, false); assert.strictEqual(r.failed, 1 + 1); assert.strictEqual(o2.readUndo(d).length, 1, 'failed entry must stay in the list'); assert.strictEqual(o2.readUndo(d)[0].ops.length, 2);
+    const a = await o2.undoAll(d); assert.strictEqual(a.ok, false); assert.strictEqual(o2.readUndo(d).length, 1); ok('undo: a failed step is reported and its record is kept'); }
   // ---- i18n coverage ----
   global.window = {}; require('../renderer/i18n.js'); const I = window.I18N; assert.strictEqual(Object.keys(I.en).length, Object.keys(I.ar).length);
   for (const k of Object.keys(I.en)) assert.ok(k in I.ar, 'ar missing ' + k); for (const k of Object.keys(I.ar)) assert.ok(k in I.en, 'en missing ' + k);
