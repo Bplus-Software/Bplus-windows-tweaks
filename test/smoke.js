@@ -46,6 +46,36 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
     const tagW = await wc.executeJavaScript("Math.max(...[...document.querySelectorAll('.pb-tag')].map((t)=>t.getBoundingClientRect().width))"); if (tagW > 140) errors.push('badge stretched: ' + tagW);
     fs.writeFileSync(out, (await wc.capturePage()).toPNG()); await wc.executeJavaScript("document.getElementById('main').scrollTo(0, 99999); window.scrollTo(0, 99999)"); await sleep(300); fs.writeFileSync(out.replace('.png', '-bottom.png'), (await wc.capturePage()).toPNG()); return finish(JSON.stringify({ tagW, shot: out }));
   }
+  if (MODE === 'about') { // the About card must not list the other apps, and must keep the developer line
+    const wc = wins[0].webContents; await wc.executeJavaScript("go('settings')"); await sleep(900);
+    const txt = await wc.executeJavaScript("document.getElementById('main').innerText");
+    if (/Media Player|Offline Share/.test(txt)) errors.push('About lists other apps again'); if (!/Basem Helmy/.test(txt)) errors.push('developer line missing');
+    return finish('about checked, length ' + txt.length);
+  }
+  if (MODE === 'shot2') { // mocked renders of the 0.3.7 screens (a drawing of the real UI with fake data, NOT a Windows run). SMOKE_SHOT = output folder
+    const wc = wins[0].webContents; const dir = process.env.SMOKE_SHOT || '/tmp'; const snap = async (n) => fs.writeFileSync(path.join(dir, n + '.png'), (await wc.capturePage()).toPNG());
+    const clickText = (t, scope) => wc.executeJavaScript(`[...document.querySelectorAll('${scope || 'button'}')].find((b)=>b.textContent.includes(${JSON.stringify(t)})).click()`);
+    // 1. Services page: warning for the print service, then the result with Undo
+    await wc.executeJavaScript(`window.__mock = (ch, a, b) => { if (ch === 'svc:list') return [{name:'Spooler',display:'Print Spooler',mode:'auto',state:'Running',tag:'careful',reason:true},{name:'Fax',display:'Fax',mode:'manual',state:'Stopped',tag:'safe',reason:true}];
+      if (ch === 'svc:set') return a === 'Spooler' && b === 'disabled' ? {ok:true,type:'disabled',state:'Stopped',canUndo:true,steps:[]} : {ok:false,error:'#1058 The service cannot be started, either because it is disabled',type:'disabled',state:'Stopped',steps:[{k:'svcAuto',ok:true,p:{n:a,t:'auto'}},{k:'svcStart',ok:false,p:{n:a},detail:'#1058 The service cannot be started'}]};
+      return null; }; go('services')`); await sleep(900);
+    await wc.executeJavaScript("[...document.querySelectorAll('.item')].find((i)=>i.textContent.includes('Print Spooler')).querySelector('button').click()"); await sleep(500); await snap('svc-warning');
+    await wc.executeJavaScript("(document.querySelector('#modal button:not(.sec)')).click()"); await sleep(700); await snap('svc-undo-bar');
+    // 2. printer fix, failed: every step with the real error
+    await wc.executeJavaScript(`window.__mock = (ch, id) => { if (ch === 'pb:list') return [{id:'print',adv:false,admin:true}]; if (ch === 'pb:check') return {id, found:true, facts:[{k:'svcStopped',p:{n:'Spooler'}},{k:'svcDisabled',p:{n:'Spooler'}},{k:'jobs',p:{n:0}}]};
+      if (ch === 'pb:fix') return {id, ok:false, steps:[{k:'svcAuto',ok:true,p:{n:'Spooler',t:'auto'}},{k:'svcStart',ok:false,p:{n:'Spooler'},detail:'#1068 The dependency service or group failed to start.'},{k:'svcNotRun',ok:false,p:{n:'Spooler'}}], printers:{before:null,after:null}};
+      return null; }; state.sys = Object.assign({}, state.sys, { admin: true }); go('problems')`); await sleep(700);
+    await wc.executeJavaScript("document.querySelector('.pb-it button').click()"); await sleep(900); await clickText('Fix', '.pb-it button'); await sleep(400); await snap('fix-confirm');
+    await wc.executeJavaScript("(document.querySelector('#modal button:not(.sec)')).click()"); await sleep(1000); await snap('fix-failed');
+    // 3. printer fix, worked: printers before / after
+    await wc.executeJavaScript(`window.__mock = (ch, id) => { if (ch === 'pb:list') return [{id:'print',adv:false,admin:true}]; if (ch === 'pb:check') return {id, found:true, facts:[{k:'svcRunning'},{k:'jobs',p:{n:2}}]};
+      if (ch === 'pb:fix') return {id, ok:true, steps:[{k:'clearQueue',ok:true,p:{n:2}},{k:'printersKept',ok:true,p:{n:2}},{k:'svcRunNow',ok:true,p:{n:'Spooler'}}], printers:{before:[{name:'Microsoft Print to PDF',driver:'Microsoft Print To PDF',port:'PORTPROMPT:'},{name:'HP LaserJet',driver:'HP Universal',port:'IP_10.0.0.5'}],after:[{name:'Microsoft Print to PDF',driver:'Microsoft Print To PDF',port:'PORTPROMPT:'},{name:'HP LaserJet',driver:'HP Universal',port:'IP_10.0.0.5'}]}};
+      return null; }; state.sys = Object.assign({}, state.sys, { admin: true }); go('problems')`); await sleep(700);
+    await wc.executeJavaScript("document.querySelector('.pb-it button').click()"); await sleep(900); await clickText('Fix', '.pb-it button'); await sleep(400);
+    await wc.executeJavaScript("(document.querySelector('#modal button:not(.sec)')).click()"); await sleep(1000); await snap('fix-printers');
+    const txt = await wc.executeJavaScript("document.getElementById('main').innerText"); if (/null|undefined/.test(txt)) errors.push('the page shows null/undefined');
+    return finish('renders written to ' + dir);
+  }
   if (MODE === 'main') {
     if (wins.length !== 1) errors.push('expected 1 window, got ' + wins.length);
     const wc = wins[0].webContents;

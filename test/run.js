@@ -131,7 +131,7 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
     for (const k of ['threat', 'broken', 'suspicious', 'unsigned']) assert.ok(I.ar['g_cat_' + k]);
     for (const k of ['on', 'off', 'failed']) assert.ok(I.ar['g_def_' + k]);
   }
-  { const mj = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8'), ap = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8'); assert.ok(mj.includes("'https://github.com/Bplus-Software'")); assert.ok(!/ko-fi/i.test(mj + ap)); for (const r of ['Bplus-media-player', 'Bplus-Offline-Share', 'Bplus-windows-tweaks', 'Bplus-Cad-Tools', 'Bplus-Downloader']) assert.ok(ap.includes("'" + r + "'"), r); }
+  { const mj = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8'), ap = fs.readFileSync(path.join(__dirname, '../renderer/app.js'), 'utf8'); assert.ok(mj.includes("'https://github.com/Bplus-Software'")); assert.ok(!/ko-fi/i.test(mj + ap)); assert.ok(!ap.includes('myApps') && !ap.includes('apps-list'), 'About must not list the apps again (removed on request)'); assert.ok(ap.includes('Basem Helmy')); }
   { // right-click command line: Chromium moves and adds switches, only real absolute paths count
     const fa = require('../lib/fdargs'), P = (a) => JSON.stringify(fa.parse(a));
     assert.strictEqual(P(['C:\\App\\x.exe', '--force-delete', 'D:\\a b\\c.txt']), JSON.stringify([{ mode: 'force', path: 'D:\\a b\\c.txt' }]));

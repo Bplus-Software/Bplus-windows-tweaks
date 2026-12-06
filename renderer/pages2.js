@@ -131,17 +131,44 @@ async function servicesPage(m) {
   const chk = h('label', { class: 'row' }, h('input', { type: 'checkbox', onchange: (e) => { showProt = e.target.checked; draw(); } }), T('showProtected'));
   m.insertBefore(h('div', { class: 'row' }, q, chk, refreshBtn(async () => { out.replaceChildren(loading()); l = await call('svc:list', true); draw(); })), out);
   const running = (s) => s.state === 'Running' || s.mode === 'auto';
+  // The result stays on the page (a toast vanishes): it shows what Windows really reported, and an Undo button right after turning a service off.
+  const status = h('div', {}); m.insertBefore(status, out);
+  function showResult(s, r, wasOff) {
+    if (!r) { status.replaceChildren(); return; }
+    const bad = (r.steps || []).filter((x) => !x.ok).map((x) => T('pb_s_' + x.k).replace('{n}', x.p && x.p.n || s.name).replace('{t}', x.p && x.p.t || '') + (x.detail ? ' (' + x.detail + ')' : ''));
+    const rows = [];
+    if (r.ok) {
+      rows.push(h('b', { class: 'ok' }, '\u2713 ' + T(wasOff ? 'sv_okOn' : 'sv_okOff').replace('{n}', s.display)));
+      if (r.type) rows.push(h('span', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate' }, T('sv_state').replace('{t}', r.type).replace('{s}', r.state || '')));
+      const acts = [];
+      if (!wasOff && r.canUndo) acts.push(h('button', { class: 'sec', onclick: async () => { const u = await call('svc:set', s.name, 'manual'); if (u && u.type) { s.mode = u.type === 'demand' ? 'manual' : u.type; s.state = u.state || s.state; } showResult(s, u, true); draw(); } }, T('sv_undo')));
+      acts.push(h('button', { class: 'sec', onclick: () => status.replaceChildren() }, T('sv_close')));
+      rows.push(h('div', { class: 'row' }, ...acts));
+    } else {
+      rows.push(h('b', { class: 'wr' }, '\u2717 ' + T('sv_failTitle') + ': ' + s.display));
+      if (r.error) rows.push(h('span', { class: 'wr', style: 'direction:ltr;unicode-bidi:isolate;white-space:normal' }, r.error));
+      for (const b of bad) rows.push(h('span', { class: 'wr', style: 'white-space:normal' }, '\u2717 ' + b));
+      if (r.type) rows.push(h('span', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate' }, T('sv_state').replace('{t}', r.type).replace('{s}', r.state || '')));
+      if (r.canUndo === undefined && !r.error) rows.push(h('span', { class: 'muted' }, T('needsAdmin')));
+      rows.push(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => status.replaceChildren() }, T('sv_close'))));
+    }
+    status.replaceChildren(h('div', { class: 'card', style: 'margin:8px 0;display:grid;gap:6px' }, ...rows));
+  }
   async function turnOff(s) {
     const r = await call('svc:set', s.name, 'disabled');
-    if (r && r.ok) { s.mode = 'disabled'; s.state = 'Stopped'; return true; }
+    if (r && r.ok) { s.mode = 'disabled'; s.state = r.state || 'Stopped'; return true; }
     return false;
   }
   function row(s) {
     const off = s.mode === 'disabled';
     const act = s.tag === 'protected' ? h('span', { class: 'muted' }, T('locked')) : h('button', { class: off ? 'sec' : '', onclick: async () => {
-      if (!off && !(await confirmBox(T('svcConfirm') + ' ' + s.display + '?', [s.reason ? T('sv_' + s.name) : '', s.tag === 'careful' ? T('svcCareful') : ''].filter(Boolean)))) return;
+      if (!off) {
+        const warn = s.name === 'Spooler' ? T('sv_warnSpooler') : s.tag === 'careful' ? T('sv_warnEssential').replace('{n}', s.display) : '';
+        if (!(await confirmBox(T('svcConfirm') + ' ' + s.display + '?', [s.reason ? T('sv_' + s.name) : '', warn].filter(Boolean), T('disable')))) return;
+      }
       const r = await call('svc:set', s.name, off ? 'manual' : 'disabled');
-      if (r && r.ok) { s.mode = off ? 'manual' : 'disabled'; if (!off) s.state = 'Stopped'; draw(); toast(T('undoHint')); } else toast(T('needsAdmin'));
+      if (r && r.type) { s.mode = r.type === 'demand' ? 'manual' : r.type === 'delayed-auto' ? 'auto' : r.type; s.state = r.state || s.state; }
+      showResult(s, r, off); draw();
     } }, off ? T('enable') : T('disable'));
     return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, s.display), h('span', { style: 'white-space:normal' }, s.reason ? T('sv_' + s.name) : s.name + '  |  ' + s.mode + '  |  ' + s.state), h('span', {}, s.name + '  |  ' + s.mode + '  |  ' + s.state)), tagEl(s.tag), act);
   }

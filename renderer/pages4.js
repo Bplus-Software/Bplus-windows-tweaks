@@ -22,14 +22,16 @@ async function problemsPage(m) {
     }
     async function fix(r) {
       if (p.admin && !admin) { out.replaceChildren(head(), h('span', { class: 'wr' }, T('pb_needAdmin')), h('div', { class: 'row' }, h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin')))); btns.replaceChildren(h('button', { class: 'sec', onclick: idle }, T('lo_close'))); return; }
-      if (!(await confirmBox(T('pb_c_' + p.id) + (p.adv ? '\n\n' + T('pb_advConfirm') : '')))) return;
+      if (!(await confirmBox(T('pb_c_' + p.id) + (p.id === 'print' ? '\n\n' + T('pb_c_print2') : '') + (p.adv ? '\n\n' + T('pb_advConfirm') : ''), [], T('pb_fix')))) return;
       busy = true; btns.replaceChildren(); const live = h('span', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate;font-size:12px' }, '');
       out.replaceChildren(head(), h('span', {}, h('span', { class: 'spin' }), ' ' + T(p.long ? 'pb_fixingLong' : 'pb_fixing')), live);
       const off = window.api.on('pb:progress', (e) => { if (e.id === p.id) live.textContent = String(e.line || '').slice(0, 120); });
       const x = await call('pb:fix', p.id); off(); busy = false;
       if (x.needsAdmin) { out.replaceChildren(head(), h('span', { class: 'wr' }, T('pb_needAdmin'))); btns.replaceChildren(h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))); return; }
-      const steps = (x.steps || []).map((s) => h('span', { class: s.ok ? 'ok' : 'wr' }, (s.ok ? '\u2713 ' : '\u2717 ') + T('pb_s_' + s.k).replace('{n}', s.p && s.p.n != null ? s.p.n : '').replace('{bak}', s.p && s.p.bak || '').replace('{bad}', s.p && s.p.bad != null ? s.p.bad : '') + (s.detail ? ' (' + s.detail + ')' : '')));
-      const tail = [x.restorePoint ? h('span', { class: 'muted' }, T('pb_rp')) : null, x.after === 'reboot' ? h('span', { class: 'wr' }, T('pb_reboot')) : null, h('span', { class: 'muted' }, x.ok ? T('pb_tryNow') : T('pb_stillBad'))];
+      const steps = (x.steps || []).map((s) => h('span', { class: s.ok ? 'ok' : 'wr' }, (s.ok ? '\u2713 ' : '\u2717 ') + T('pb_s_' + s.k).replace('{n}', s.p && s.p.n != null ? s.p.n : '').replace('{t}', s.p && s.p.t || '').replace('{bak}', s.p && s.p.bak || '').replace('{bad}', s.p && s.p.bad != null ? s.p.bad : '') + (s.detail ? ' (' + s.detail + ')' : '')));
+      const plist = (title, a) => a == null ? null : h('div', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate;font-size:12px' }, h('b', {}, title + ': '), a.length ? a.map((x) => x.name + ' | ' + (x.driver || '') + ' | ' + (x.port || '')).join('  ;  ') : T('pb_pr_none'));
+      const prs = x.printers ? [plist(T('pb_pr_before'), x.printers.before), plist(T('pb_pr_after'), x.printers.after)] : [];
+      const tail = [...prs, x.restorePoint ? h('span', { class: 'muted' }, T('pb_rp')) : null, x.after === 'reboot' ? h('span', { class: 'wr' }, T('pb_reboot')) : null, h('span', { class: 'muted' }, x.ok ? T('pb_tryNow') : T('pb_stillBad'))];
       out.replaceChildren(head(), h('span', { class: (x.ok ? 'ok' : 'wr') + ' pb-res' }, x.ok ? T('pb_doneTry') : T('pb_notDone')), ...steps, ...tail);
       btns.replaceChildren(h('button', { class: 'sec', onclick: check }, T('pb_again')));
     }

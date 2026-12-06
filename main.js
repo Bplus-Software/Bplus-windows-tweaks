@@ -397,7 +397,7 @@ function cached(key, fn, force) {
   cache.set(key, p); return p;
 }
 h('svc:list', (force) => cached('svc', () => tools.servicesList(), !!force));
-h('svc:set', async (n, mode) => { const r = await tools.serviceSet(dataDir(), String(n), String(mode)); if (r.ok) cache.delete('svc'); return r; });
+h('svc:set', async (n, mode) => { const r = await tools.serviceSet(dataDir(), String(n), String(mode)); cache.delete('svc'); return r; });
 h('task:list', (force) => cached('task', () => tools.tasksList(), !!force));
 h('task:disable', async (p, n) => { const r = await tools.taskDisable(dataDir(), p, n); if (r.ok) cache.delete('task'); return r; });
 h('game:apps', async () => ({ apps: await tools.gameApps(), active: tools.gameActive() }));
