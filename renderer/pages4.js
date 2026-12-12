@@ -31,7 +31,7 @@ async function problemsPage(m) {
       const steps = (x.steps || []).map((s) => h('span', { class: s.ok ? 'ok' : 'wr' }, (s.ok ? '\u2713 ' : '\u2717 ') + T('pb_s_' + s.k).replace('{n}', s.p && s.p.n != null ? s.p.n : '').replace('{t}', s.p && s.p.t || '').replace('{bak}', s.p && s.p.bak || '').replace('{bad}', s.p && s.p.bad != null ? s.p.bad : '') + (s.detail ? ' (' + s.detail + ')' : '')));
       const plist = (title, a) => a == null ? null : h('div', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate;font-size:12px' }, h('b', {}, title + ': '), a.length ? a.map((x) => x.name + ' | ' + (x.driver || '') + ' | ' + (x.port || '')).join('  ;  ') : T('pb_pr_none'));
       const prs = x.printers ? [plist(T('pb_pr_before'), x.printers.before), plist(T('pb_pr_after'), x.printers.after)] : [];
-      const tail = [...prs, x.restorePoint ? h('span', { class: 'muted' }, T('pb_rp')) : null, x.after === 'reboot' ? h('span', { class: 'wr' }, T('pb_reboot')) : null, h('span', { class: 'muted' }, x.ok ? T('pb_tryNow') : T('pb_stillBad'))];
+      const tail = [...prs, x.error === 'restorePointRequired' ? h('span', { class: 'wr' }, T('pb_rpRequired')) : null, x.restorePoint ? h('span', { class: 'muted' }, T('pb_rp')) : null, x.after === 'reboot' ? h('span', { class: 'wr' }, T('pb_reboot')) : null, h('span', { class: 'muted' }, x.ok ? T('pb_tryNow') : T('pb_stillBad'))];
       out.replaceChildren(head(), h('span', { class: (x.ok ? 'ok' : 'wr') + ' pb-res' }, x.ok ? T('pb_doneTry') : T('pb_notDone')), ...steps, ...tail);
       btns.replaceChildren(h('button', { class: 'sec', onclick: check }, T('pb_again')));
     }

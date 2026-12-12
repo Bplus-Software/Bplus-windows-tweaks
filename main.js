@@ -30,7 +30,13 @@ const settingsFile = () => path.join(dataDir(), 'settings.json');
 const logFile = () => path.join(dataDir(), 'clean-log.jsonl');
 const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true, updFreq: 'start', updSkip: '', updDownloadOnly: false, updOnClose: false, updLast: 0, ramAuto: 0, bootPopup: false, bootLast: 0, tray: false, trayStart: false, trayAsked: false };
 function readSettings() { try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch (e) { return { ...defaults }; } }
-function writeSettings(s) { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 1)); }
+function writeSettings(s) {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  const file = settingsFile();
+  const temp = file + '.' + crypto.randomUUID() + '.tmp';
+  try { fs.writeFileSync(temp, JSON.stringify(s, null, 1), { flag: 'wx' }); fs.renameSync(temp, file); }
+  finally { try { fs.rmSync(temp, { force: true }); } catch (_) {} }
+}
 function logLine(o) { try { fs.appendFileSync(logFile(), JSON.stringify(o) + '\n'); } catch (e) {} }
 
 let mainWin = null;
@@ -168,7 +174,7 @@ app.whenReady().then(async () => {
   if (fdItems.length) { openFd(fdItems); setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000); return; } // right-click start: no main window
   createWindow();
   // Right-click entries (force delete, secure wipe): added once for this user, kept in step with the program path, removable from the page.
-  setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx === undefined) { if (await shred.ctxSet(true, process.execPath, ctxLabels())) writeSettings({ ...st, fdCtx: true }); } else if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000);
+  setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx === undefined) { if (await shred.ctxSet(true, process.execPath, ctxLabels())) { const now = readSettings(); if (now.fdCtx === undefined) writeSettings({ ...now, fdCtx: true }); } } else if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000);
   setTimeout(() => { tools.cpuTempFast().then(() => logLine({ t: Date.now(), tempRead: tools.tempTimings[tools.tempTimings.length - 1] })).catch(() => {}); }, 1500); // warm up the temperature reader so the dashboard shows a number quickly
   if (readSettings().tray) ensureTray(true);
   startRamTimer();
@@ -227,7 +233,8 @@ h('tray:set', async (o) => {
   if ('tray' in o) next.tray = !!o.tray;
   if ('trayStart' in o) { const ok = await setTrayStart(!!o.trayStart && next.tray); if (!ok && o.trayStart) return { ok: false }; next.trayStart = !!o.trayStart && next.tray; }
   if (!next.tray) { next.trayStart = false; await setTrayStart(false); }
-  writeSettings(next); ensureTray(next.tray); return { ok: true, settings: next };
+  const saved = { ...readSettings(), tray: next.tray, trayAsked: true, trayStart: next.trayStart };
+  writeSettings(saved); ensureTray(saved.tray); return { ok: true, settings: saved };
 });
 h('boot:set', async (on) => { const ok = await setBootPopup(!!on); if (ok) writeSettings({ ...readSettings(), bootPopup: !!on }); return ok; });
 h('boot:open', () => { try { require('child_process').spawn(process.execPath, ['--open-startup'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
@@ -322,9 +329,11 @@ async function doCheck(auto) {
 h('update:check', () => doCheck(false));
 h('update:auto', async () => { if (!updater.shouldAuto(readSettings())) return { skip: true }; return doCheck(true); }); // by the chosen frequency; a skipped version stays quiet
 h('update:skip', (tag) => { writeSettings({ ...readSettings(), updSkip: String(tag || '') }); return true; });
-h('update:install', async (mode) => {
+h('update:install', async (mode, expectedTag) => {
   const release = lastRelease;
-  if (!release) return { error: 'noRelease' };
+  if (!release || updater.cmp(release.tag, app.getVersion()) <= 0) return { error: 'noRelease' };
+  if (release.prerelease && !readSettings().includePre) return { error: 'noRelease' };
+  if (expectedTag !== release.tag) return { error: 'noRelease' };
   if (!updater.validSha(release.sha256)) return { error: 'checksum' };
   if (updFetching) return { error: 'download' };
   updCandidate = null; updPending = false; updFetching = true;
@@ -336,7 +345,7 @@ h('update:install', async (mode) => {
     file = await updater.download(release, UPD_DIR(), (p) => send('update:progress', p), { onTry: (i, n, last) => stage({ s: 'download', n: i, of: n, last: last ? String(last.message || last) : '' }) });
   } catch (e) { logLine({ t: Date.now(), update: { tag: release.tag, stage: 'download', error: String(e.message || e) } }); return { error: e.code === 'checksum' ? 'checksum' : 'download', detail: String(e.message || e), dir: UPD_DIR() }; }
   finally { updFetching = false; }
-  const candidate = updCandidate = { file, tag: release.tag, sha256: release.sha256 }; stage({ s: 'verified' });
+  const candidate = updCandidate = { file, tag: release.tag, sha256: release.sha256, prerelease: release.prerelease }; stage({ s: 'verified' });
   if (how === 'download') { logLine({ t: Date.now(), update: { tag: release.tag, file, downloaded: true } }); return { ok: true, downloaded: true, file, dir: path.dirname(file) }; }
   if (how === 'close') { updPending = true; logLine({ t: Date.now(), update: { tag: release.tag, file, onClose: true } }); return { ok: true, onClose: true, dir: path.dirname(file) }; }
   return launchUpdate(candidate);
@@ -351,12 +360,12 @@ async function launchUpdate(candidate) {
   if (r.via !== 'open') setTimeout(() => app.quit(), 1500); // when it was opened by hand the installer closes the app itself
   return { ok: true, via: r.via };
 }
-h('update:installFile', async () => { if (!updCandidate) return { error: 'noFile' }; updPending = false; return launchUpdate(updCandidate); }); // retry, or install what "download only" saved
+h('update:installFile', async () => { if (!updCandidate) return { error: 'noFile' }; if (updCandidate.prerelease && !readSettings().includePre) return { error: 'noRelease' }; updPending = false; return launchUpdate(updCandidate); }); // retry, or install what "download only" saved
 h('update:cancelOnClose', () => { updPending = false; return true; });
 h('update:openDir', () => shell.openPath(UPD_DIR()));
 // "Install when the app closes": the installer starts as the app quits (the Windows prompt appears then). If it cannot start the file stays in the update folder.
 app.on('before-quit', (e) => {
-  if (!updPending || updStarted || !updCandidate) return;
+  if (!updPending || updStarted || !updCandidate || (updCandidate.prerelease && !readSettings().includePre)) return;
   e.preventDefault(); updStarted = true;
   updater.installVerified(updCandidate, { openPath: (f) => shell.openPath(f) }, 1).then(async (r) => { logLine({ t: Date.now(), update: { onCloseResult: r.ok, reason: r.reason } }); if (r.reason === 'checksum') await dialog.showMessageBox({ type: 'warning', message: /^ar/i.test(app.getLocale()) ? 'لم يبدأ التحديث لأن بصمة المثبّت غير صالحة أو لا تتطابق.' : 'The update did not start because the installer checksum is missing or does not match.' }); }).finally(() => app.quit());
 });
@@ -374,7 +383,13 @@ h('pb:list', () => fixes.list());
 h('pb:check', (id) => fixes.check(String(id), pbCtx()));
 h('pb:fix', async (id) => {
   const p = fixes.byId(String(id)); if (!p) return { error: 'unknown' };
-  let rp = null; if (p.adv && await win.isAdmin()) { prog({ text: 'Creating a restore point...', pct: 0 }); rp = await system.createRestorePoint(); }
+  let rp = null;
+  if (p.adv) {
+    if (!(await win.isAdmin())) return { ok: false, needsAdmin: true };
+    prog({ text: 'Creating a restore point...', pct: 0 });
+    rp = await system.createCleanupRestorePoint('repair');
+    if (!rp?.ok) return { ok: false, error: 'restorePointRequired', steps: [] };
+  }
   const r = await fixes.fix(String(id), pbCtx(), (line) => send('pb:progress', { id, line }));
   logLine({ t: Date.now(), problem: { id, ok: r.ok, needsAdmin: !!r.needsAdmin, restorePoint: !!(rp && rp.ok), steps: (r.steps || []).map((x) => [x.k, x.ok]) } });
   return { ...r, restorePoint: !!(rp && rp.ok) };
@@ -523,8 +538,16 @@ h('dup:scan', async (o) => {
   const t = cleaner.buildTargets().find((x) => x.id === 'duplicates');
   const mode = o && o.mode === 'deep' ? 'deep' : 'quick';
   let roots = null; // null = the common folders (Downloads, Desktop, Documents)
-  if (o && o.where === 'drive' && /^[A-Za-z]:\\$/.test(o.path || '') && fs.existsSync(o.path)) roots = [o.path];
-  else if (o && o.where === 'folder' && typeof o.path === 'string' && path.isAbsolute(o.path) && fs.existsSync(o.path) && fs.statSync(o.path).isDirectory()) roots = [o.path];
+  if (o?.where && !['common', 'drive', 'folder'].includes(o.where)) return { error: 'dupUnavailable' };
+  if (o?.where === 'drive' || o?.where === 'folder') {
+    const p = o.path;
+    const allowed = typeof p === 'string' && (o.where === 'drive' ? /^[A-Za-z]:\\$/.test(p) : path.isAbsolute(p));
+    if (!allowed || !(await fs.promises.stat(p).catch(() => null))?.isDirectory()) {
+      lastDupGroups = [];
+      return { error: 'dupUnavailable' };
+    }
+    roots = [p];
+  }
   const r = await cleaner.scanDuplicates(t, { roots, mode, onProgress: prog });
   lastDupGroups = r.groups.slice(0, 300);
   return { groups: r.groups.slice(0, 300).map((g, gi) => ({ id: gi, files: g.map((f) => ({ path: f.path, size: f.size, mtime: f.mtime })) })), total: r.groups.length, size: r.size, mode };

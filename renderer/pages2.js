@@ -1,20 +1,23 @@
 'use strict';
 // Pages added in 0.2.0: registry, duplicates, services, tasks, game mode, software updates, context menu, disk health, network, disk map.
 // Shows what a long task is doing right now: title, current step text, progress bar (or moving bar when unknown), elapsed time.
-let jobActive = false;
+let jobActive = false, jobHideTimer;
 async function runJob(title, fn) {
   const report = (pr) => { if (pr.text) txt.textContent = M(pr.text) + (pr.pct != null ? '  ' + Math.round(pr.pct * 100) + '%' : ''); if (pr.pct != null) { bar.classList.remove('ind'); bar.firstChild.style.width = Math.round(pr.pct * 100) + '%'; } };
   if (jobActive) { toast(T('jobBusy')); return null; }
-  jobActive = true;
+  jobActive = true; clearTimeout(jobHideTimer);
   const el = $('#job'); const t0 = Date.now();
   const txt = h('div', { class: 'jt' }, T('jobStarting')); const bar = h('div', { class: 'bar ind' }, h('i')); const tm = h('span', { class: 'muted' }, '0:00');
   el.replaceChildren(h('div', { class: 'row' }, h('span', { class: 'spin' }), h('b', {}, title), tm), txt, bar); el.hidden = false;
   const iv = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); tm.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }, 1000);
   const off = window.api.on('job:progress', report);
   let r;
-  try { r = await fn(report); } finally { clearInterval(iv); off(); jobActive = false; }
-  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: 'ok' }, '\u2713 ' + title + '  (' + tm.textContent + ')')));
-  setTimeout(() => { if (!jobActive) el.hidden = true; }, 6000);
+  try { r = await fn(report); }
+  catch (_) { r = { error: T('failed') }; }
+  finally { clearInterval(iv); off(); jobActive = false; }
+  const fail = !r || r === false || r.error || r.ok === false;
+  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: fail ? 'wr' : 'ok' }, (fail ? T('failed') + ': ' : '\u2713 ') + title + '  (' + tm.textContent + ')')));
+  jobHideTimer = setTimeout(() => { if (!jobActive) el.hidden = true; }, 6000);
   return r;
 }
 const refreshBtn = (fn) => h('button', { class: 'sec', onclick: fn }, T('refresh'));
@@ -79,24 +82,39 @@ async function duplicatesPage(m) {
   // Options: where to look, and how carefully. Defaults = common folders + quick.
   const opt = { where: 'common', path: null, mode: 'quick' };
   const drives = (await call('dup:drives')) || [];
-  const whereSel = h('select', { onchange: async (e) => {
+  const folderLbl = h('span', { class: 'muted', style: 'font-size:12px', dir: 'auto' });
+  const resetResults = () => box.replaceChildren(h('button', { onclick: go2 }, T('findDupes')));
+  async function chooseFolder() {
+    whereSel.disabled = folderBtn.disabled = true; box.inert = true;
+    let pth;
+    try { pth = await call('dup:pickFolder'); } finally { whereSel.disabled = folderBtn.disabled = false; box.inert = false; }
+    if (typeof pth !== 'string') { whereSel.value = opt.where === 'drive' ? 'drive:' + opt.path : opt.where; return; }
+    opt.where = 'folder'; opt.path = pth; folderLbl.textContent = pth; folderBtn.hidden = false;
+    resetResults();
+  }
+  const folderBtn = h('button', { class: 'sec', hidden: true, onclick: chooseFolder }, T('dupChangeFolder'));
+  const whereSel = h('select', { 'aria-label': T('dupWhere'), onchange: async (e) => {
     const v = e.target.value;
-    if (v === 'folder') { const pth = await call('dup:pickFolder'); if (!pth) { e.target.value = opt.where === 'drive' ? 'drive:' + opt.path : opt.where; return; } opt.where = 'folder'; opt.path = pth; folderLbl.textContent = pth; }
-    else if (v.startsWith('drive:')) { opt.where = 'drive'; opt.path = v.slice(6); folderLbl.textContent = ''; }
-    else { opt.where = 'common'; opt.path = null; folderLbl.textContent = ''; }
+    if (v === 'folder') { await chooseFolder(); return; }
+    opt.where = v.startsWith('drive:') ? 'drive' : 'common'; opt.path = opt.where === 'drive' ? v.slice(6) : null;
+    folderLbl.textContent = ''; folderBtn.hidden = true;
+    resetResults();
   } }, h('option', { value: 'common' }, T('dupWhereCommon')), ...(Array.isArray(drives) ? drives : []).map((d) => h('option', { value: 'drive:' + d }, T('dupWhereDrive') + ' ' + d)), h('option', { value: 'folder' }, T('dupWhereFolder')));
-  const folderLbl = h('span', { class: 'muted', style: 'font-size:12px' });
-  const modeSel = h('select', { onchange: (e) => { opt.mode = e.target.value; modeNote.textContent = T(opt.mode === 'deep' ? 'dupDeepNote' : 'dupQuickNote'); } }, h('option', { value: 'quick' }, T('dupQuick')), h('option', { value: 'deep' }, T('dupDeep')));
+  const modeSel = h('select', { 'aria-label': T('dupMode'), onchange: (e) => { opt.mode = e.target.value; box.replaceChildren(h('button', { onclick: go2 }, T('findDupes'))); modeNote.textContent = T(opt.mode === 'deep' ? 'dupDeepNote' : 'dupQuickNote'); } }, h('option', { value: 'quick' }, T('dupQuick')), h('option', { value: 'deep' }, T('dupDeep')));
   const modeNote = h('div', { class: 'muted', style: 'font-size:12px;margin-top:6px' }, T('dupQuickNote'));
-  m.append(h('div', { class: 'card', style: 'margin-bottom:14px' }, h('div', { class: 'row' }, h('span', { class: 'muted' }, T('dupWhere')), whereSel, folderLbl), h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'muted' }, T('dupMode')), modeSel), modeNote), box);
+  m.append(h('div', { class: 'card', style: 'margin-bottom:14px' }, h('div', { class: 'row' }, h('span', { class: 'muted' }, T('dupWhere')), whereSel, folderBtn, folderLbl), h('div', { class: 'row', style: 'margin-top:8px' }, h('span', { class: 'muted' }, T('dupMode')), modeSel), modeNote), box);
   async function go2() {
     box.replaceChildren(loading());
-    const r = await runJob(T('findDupes'), () => call('dup:scan', opt));
+    whereSel.disabled = modeSel.disabled = folderBtn.disabled = true;
+    let r;
+    try { r = await runJob(T('findDupes'), () => call('dup:scan', { ...opt })); }
+    finally { whereSel.disabled = modeSel.disabled = folderBtn.disabled = false; }
     if (!r) { box.replaceChildren(h('button', { onclick: go2 }, T('findDupes'))); return; }
-    if (!r || !Array.isArray(r.groups)) { box.replaceChildren(errBox(r) || h('p', { class: 'muted' }, T('none'))); return; }
+    if (!Array.isArray(r.groups)) {
+      box.replaceChildren(h('p', { class: 'bd', role: 'status' }, r.error === 'dupUnavailable' ? T('dupUnavailable') : (r.error || T('failed'))), h('button', { onclick: go2 }, T('findDupes'))); return;
+    }
     if (!r.groups.length) { box.replaceChildren(h('p', { class: 'ok' }, T('dupNone')), h('button', { class: 'sec', onclick: go2 }, T('scan'))); return; }
-    const del = {}; // path -> true when ticked for the Recycle Bin
-    for (const g of r.groups) { const newest = g.files.reduce((a, f) => (f.mtime > a.mtime ? f : a), g.files[0]); for (const f of g.files) del[f.path] = f !== newest; }
+    const del = Object.create(null); // No file is selected for removal by default.
     const all = r.groups.flatMap((g) => g.files);
     const lab = h('b', {});
     const btn = h('button', { onclick: async () => {

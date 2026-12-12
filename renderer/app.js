@@ -62,8 +62,8 @@ const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mB
 function M(s) { if (typeof s !== 'string') return s; for (const [re, k] of MSG) { const m = s.match(re); if (m) return T(k).replace('{n}', m[1] || ''); } return s; }
 function tmsg(r) { if (r && typeof r === 'object') { if (Array.isArray(r)) r.forEach(tmsg); else if (typeof r.msg === 'string') r.msg = M(r.msg); } return r; }
 const call = (ch, ...a) => (window.__mock ? Promise.resolve(window.__mock(ch, ...a)) : window.api.invoke(ch, ...a).then(tmsg)); // __mock exists only in the smoke test
-const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['problems', 'apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['guard', 'forcedel', 'restore', 'settings']]];
-const pages = groups.flatMap((g) => g[1]);
+const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['problems', 'apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['guard', 'forcedel', 'restore']]];
+const pages = [...groups.flatMap((g) => g[1]), 'settings'];
 const navName = (p) => T('nav_' + p);
 
 function applyLang() {
@@ -76,11 +76,28 @@ function renderNav() {
   if (!state.open) state.open = {};
   const owner = groups.find(([, ps]) => ps.includes(state.page));
   if (owner && state.lastOwner !== state.page) { state.open[owner[0]] = true; state.lastOwner = state.page; }
-  $('#navLinks').replaceChildren(...groups.flatMap(([g, ps]) => {
+  const links = $('#navLinks');
+  const scrollTop = links.scrollTop;
+  const focused = links.contains(document.activeElement) ? document.activeElement.id : null;
+  links.replaceChildren(...groups.flatMap(([g, ps]) => {
     const open = state.open[g] === true;
-    return [h('div', { class: 'grp', onclick: () => { state.open[g] = !open; renderNav(); } }, h('span', {}, T('grp_' + g)), h('i', {}, open ? '\u25BE' : '\u25B8')),
-      ...(open ? ps.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, navName(p))) : [])];
+    const id = 'nav-group-' + g;
+    const toggle = h('button', { id, type: 'button', class: 'grp', 'aria-expanded': String(open), 'aria-controls': id + '-items', onclick: () => {
+      state.open[g] = !open; renderNav(); document.getElementById(id)?.focus({ preventScroll: true });
+    } }, h('span', { class: 'nav-heading' }, navMark(g), T('grp_' + g)), h('i', { 'aria-hidden': 'true' }, open ? '\u25BE' : '\u25B8'));
+    const routes = h('div', { id: id + '-items', class: 'nav-group-items', hidden: !open }, ...ps.map((p) => h('a', {
+      id: 'nav-route-' + p, href: '#' + p, class: p === state.page ? 'on' : '', 'aria-current': p === state.page ? 'page' : null,
+      onclick: (e) => { e.preventDefault(); go(p); },
+    }, navName(p))));
+    return [toggle, routes];
   }));
+  links.scrollTop = scrollTop;
+  if (focused) document.getElementById(focused)?.focus({ preventScroll: true });
+  const settingsLink = $('#navSettings');
+  settingsLink.replaceChildren(navMark('settings'), navName('settings'));
+  settingsLink.classList.toggle('on', state.page === 'settings');
+  if (state.page === 'settings') settingsLink.setAttribute('aria-current', 'page');
+  else settingsLink.removeAttribute('aria-current');
   const tag = $('#adminTag');
   if (state.sys) tag.replaceChildren(...(state.sys.admin ? [h('span', { class: 'ok' }, '● ' + T('admin'))] : [h('span', {}, T('notAdmin')), h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))]));
 }
@@ -97,12 +114,16 @@ async function dashboard(m) {
   const box = h('div', {}); m.append(box);
   const row = h('div', { class: 'row' }, h('button', { id: 'anBtn', onclick: runScore }, T('analyze')));
   async function runScore() {
-    $('#anBtn').disabled = true; $('#anBtn').textContent = T('analyzing');
-    const r = await call('score');
-    state.sys = r.sys; renderNav();
-    if (r.error) { toast(r.error); return; }
-    state.scan = r.items; state.dash = r; draw();
-    $('#anBtn') && ($('#anBtn').disabled = false, $('#anBtn').textContent = T('analyze'));
+    const btn = $('#anBtn');
+    if (!btn || btn.disabled) return;
+    btn.disabled = true; btn.textContent = T('analyzing');
+    try {
+      const r = await call('score');
+      if (!r || r.error) { toast(r?.error || T('failed')); return; }
+      state.sys = r.sys; state.scan = r.items; state.dash = r;
+      renderNav();
+      if (btn.isConnected) draw();
+    } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = T('analyze'); } }
   }
   async function freeRam() {
     const b = $('#ramBtn'); b.disabled = true; b.textContent = T('analyzing');
@@ -360,8 +381,8 @@ async function startup(m) {
 // ---------- Apps ----------
 async function apps(m) {
   m.append(h('h1', {}, T('appsTitle')), h('p', { class: 'sub' }, T('appsSub')));
-  let l = await call('apps:list');
-  if (!Array.isArray(l)) l = [];
+  let l = [];
+  let readFailed = false;
   const key = (a) => a.name + '|' + a.version;
   const pending = new Set(); // programs whose uninstaller was started, waiting for them to leave the list
   const leftBox = h('div', {});
@@ -417,7 +438,9 @@ async function apps(m) {
     if (busy) return; busy = true;
     try {
       const n = await call('apps:list');
-      if (!alive || !Array.isArray(n)) return;
+      if (!alive) return;
+      readFailed = !Array.isArray(n);
+      if (readFailed) { draw(); return; }
       const keys = new Set(n.map(key));
       const gone = [...pending].filter((k) => !keys.has(k));
       gone.forEach((k) => pending.delete(k));
@@ -443,12 +466,14 @@ async function apps(m) {
         wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
           : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?')) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T('failed')); return; } state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
     }));
-    if (!f.length) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
+    if (!f.length && !readFailed) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
+    if (readFailed) out.prepend(h('p', { class: 'wr', role: 'status' }, T('appsReadFailed')));
   }
-  window.addEventListener('focus', () => { if (alive && document.body.contains(out)) reload(true); });
-  new MutationObserver((_, ob) => { if (!document.body.contains(out)) { alive = false; clearInterval(timer); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+  const onFocus = () => { if (alive && out.isConnected) reload(true); };
+  window.addEventListener('focus', onFocus);
+  new MutationObserver((_, ob) => { if (!out.isConnected) { alive = false; clearInterval(timer); window.removeEventListener('focus', onFocus); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
   q.addEventListener('input', draw);
-  m.append(leftBox, h('div', { class: 'row' }, q, sortSel, h('button', { class: 'sec', onclick: () => reload(true) }, T('refresh'))), byName, out); draw();
+  m.append(leftBox, h('div', { class: 'row' }, q, sortSel, h('button', { class: 'sec', onclick: () => reload(true) }, T('refresh'))), byName, out); out.replaceChildren(loading()); await reload(true);
 }
 
 // ---------- Big files ----------
@@ -500,7 +525,11 @@ async function restore(m) {
 // ---------- Settings ----------
 async function settings(m) {
   const s = state.boot.settings;
-  const set = async (patch) => { state.boot.settings = await call('settings:set', patch); applyLang(); renderNav(); renderPage(); };
+  const set = async (patch) => {
+    const next = await call('settings:set', patch);
+    if (!next || next.error || !next.lang || !next.theme) { toast(T('failed')); if (state.page === 'settings') renderPage(); return; }
+    state.boot.settings = next; applyLang(); renderNav(); renderPage();
+  };
   m.append(h('h1', {}, T('setTitle')));
   const sel = (opts, cur, cb) => { const e = h('select', { onchange: (ev) => cb(ev.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === cur }, t))); return e; };
   const stat = h('p', { class: 'muted' }); const prog = h('div', { class: 'bar', hidden: true }, h('i', { style: 'width:0' }));
@@ -509,7 +538,7 @@ async function settings(m) {
   function errorPanel(x) {
     if (x.error === 'checksum') { upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, T('u_checksum')), h('div', { class: 'row' }, h('button', { onclick: () => check(false) }, T('checkNow'))))); return; }
     const why = x.error === 'cancelled' ? T('u_cancelled') : x.error === 'blocked' ? T('u_blocked') : x.error === 'download' ? T('u_dlFail') : x.error === 'noFile' ? T('u_noFile') : T('u_failGeneric');
-    const again = x.error === 'download' || x.error === 'noRelease' ? () => doInstall('now') : async () => finish(await call('update:installFile'));
+    const again = x.error === 'noRelease' ? () => check(false) : x.error === 'download' ? () => doInstall('now') : async () => finish(await call('update:installFile'));
     upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, why),
       x.detail ? h('p', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate;font-size:12px;word-break:break-word' }, x.detail) : null,
       x.error !== 'cancelled' && x.error !== 'download' ? h('p', { class: 'muted' }, T('u_fileSafe')) : null,
@@ -536,7 +565,7 @@ async function settings(m) {
       if (e.s === 'launch') { steps.download[1] = 'done'; steps.verify[1] = 'done'; steps.launch[1] = 'run'; }
       paint();
     });
-    const x = await call('update:install', mode); o1(); o2(); finish(x);
+    const x = await call('update:install', mode, rel?.tag); o1(); o2(); finish(x);
   }
   async function check(auto) {
     stat.textContent = '...'; upd.replaceChildren(); prog.hidden = true;
@@ -580,6 +609,7 @@ async function settings(m) {
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software') }, T('githubPage')), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')))));
 }
 
+$('#navSettings').addEventListener('click', e => { e.preventDefault(); go('settings'); });
 window.api.on('nav', (p) => { if (pages.includes(p)) go(p); });
 window.api.on('ram:auto', (r) => { const res = $('#ramRes'); if (res) res.textContent = T('ramDone') + ': ' + fmt(r.freed) + ' (' + r.count + ' ' + T('ramProcs') + '), ' + new Date().toLocaleTimeString(); });
 (async function init() {

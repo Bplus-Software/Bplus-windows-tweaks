@@ -68,7 +68,7 @@ select,input[type=text],input[type=number]{background:var(--pn);color:var(--tx);
 #nav a{color:#c5cbd8;font-size:13.5px}
 body.light #nav a{color:#3a4152}
 #nav a:hover{color:var(--tx)}
-#nav a.on{color:#fff}
+#nav a.on,body.light #nav a.on{color:#fff}
 #nav .grp{color:#9aa3b5;font-size:11.5px}
 body.light #nav .grp{color:#556}
 #adminTag{color:#aab2c2}
@@ -142,3 +142,26 @@ body.light #nav .grp{color:#556}
 
 .pb-it .n>span.pb-res{font-weight:700;font-size:13.5px}.pb-it .n>b{display:block}
 .pb-it .n>span.ok{color:var(--ok)}.pb-it .n>span.wr{color:var(--wr)}
+
+/* Settings is independent of expandable navigation, but remains above the existing status area. */
+#nav{overflow:hidden;flex-shrink:0}
+#navLinks{min-height:0;overflow:auto}
+#navFooter{flex:none;padding:8px 0;border-top:1px solid var(--pn2);margin-top:8px}
+#navSettings{min-height:34px;display:flex;align-items:center;font-weight:700;text-decoration:none}
+#navSettings:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+
+.nav-heading,#navSettings{display:flex;align-items:center;gap:8px}
+.nav-mark{display:inline-flex;width:17px;height:17px;flex:none;color:#b6c9e9}
+.nav-mark svg{width:100%;height:100%}
+#nav a.on .nav-mark{color:white}
+body.light .nav-mark{color:#385578}
+#navSettings.on{--nav-glyph-bg:var(--ac)}
+
+#nav button.grp{background:transparent;border-radius:0;text-align:start;width:100%;font-family:inherit;flex-shrink:0}
+#nav .nav-group-items{display:flex;flex-direction:column;gap:2px}
+#nav .nav-group-items[hidden]{display:none}
+#nav .nav-group-items a{text-decoration:none}
+#nav button.grp:focus-visible,#nav .nav-group-items a:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+
+body.light #nav a.on{background:#245fca}
+body.light #main [role=status].bd{color:#a62828}

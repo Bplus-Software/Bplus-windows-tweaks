@@ -2,10 +2,12 @@
 // Launch smoke check: run with  xvfb-run -a npx electron --no-sandbox test/smoke.js  (host Linux, no Windows features).
 // Starts the real main.js, opens every page, then runs the right-click small window flow against a temp file. Prints errors and exits non-zero on any.
 const { app, BrowserWindow } = require('electron');
+app.setVersion(require('../package.json').version);
 const path = require('path'), fs = require('fs'), os = require('os');
 const errors = [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-'));
 const UD = process.env.SMOKE_UD || path.join(tmp, 'ud'); app.setPath('userData', UD);
+if (!process.env.SMOKE_UD) { fs.mkdirSync(UD, { recursive: true }); fs.writeFileSync(path.join(UD,'settings.json'), JSON.stringify({autoCheck:false,trayAsked:true})); }
 const fdargs = require('../lib/fdargs'); const realParse = fdargs.parse;
 const target = path.join(tmp, 'victim', 'a.txt'); fs.mkdirSync(path.dirname(target)); fs.writeFileSync(target, 'x');
 const MODE = process.env.SMOKE_MODE || 'main';
@@ -46,6 +48,59 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
     const tagW = await wc.executeJavaScript("Math.max(...[...document.querySelectorAll('.pb-tag')].map((t)=>t.getBoundingClientRect().width))"); if (tagW > 140) errors.push('badge stretched: ' + tagW);
     fs.writeFileSync(out, (await wc.capturePage()).toPNG()); await wc.executeJavaScript("document.getElementById('main').scrollTo(0, 99999); window.scrollTo(0, 99999)"); await sleep(300); fs.writeFileSync(out.replace('.png', '-bottom.png'), (await wc.capturePage()).toPNG()); return finish(JSON.stringify({ tagW, shot: out }));
   }
+  if (MODE === 'review-nav') {
+    const assert = require('node:assert/strict');
+    const w = wins[0], wc = w.webContents;
+    w.setContentSize(950, 600);
+    const run = js => wc.executeJavaScript(js);
+    const key = async (keyCode) => { wc.sendInputEvent({type:'keyDown',keyCode}); wc.sendInputEvent({type:'keyUp',keyCode}); await sleep(100); };
+    for (const lang of ['ar','en']) {
+      await run(`state.boot.settings.lang=${JSON.stringify(lang)}; state.boot.settings.theme=${JSON.stringify(lang==='ar'?'light':'dark')}; applyLang(); state.open={overview:true}; go('dashboard'); document.querySelector('#nav-group-cleanG').focus()`);
+      await key('Space');
+      assert.equal(await run("document.activeElement.id + ':' + document.activeElement.getAttribute('aria-expanded')"),'nav-group-cleanG:true');
+      await key('Tab'); assert.equal(await run('document.activeElement.id'),'nav-route-clean');
+      await key('Tab'); await key('Tab'); assert.equal(await run('document.activeElement.id'),'nav-route-duplicates');
+      await run(`window.__mock=(ch)=>ch==='dup:drives'?[]:ch==='dup:pickFolder'?'/tmp/removed-folder':ch==='dup:scan'?{error:'dupUnavailable'}:null; void 0`);
+      await key('Enter');
+      assert.equal(await run("state.page + ':' + document.activeElement.getAttribute('aria-current')"),'duplicates:page');
+      await run("(() => { const sel = document.querySelector('#main select'); sel.value='folder';sel.dispatchEvent(new Event('change')); })()"); await sleep(100);
+      await run("[...document.querySelectorAll('#main button')].find(e=>e.textContent===T('findDupes')).click()"); await sleep(200);
+      assert.equal(await run("document.querySelector('#main [role=status]').textContent === T('dupUnavailable') && !!document.querySelector('#main button')"),true);
+      if (process.env.SMOKE_SHOT) fs.writeFileSync(path.join(process.env.SMOKE_SHOT, 'tweaks-review-'+lang+'.png'),(await wc.capturePage()).toPNG());
+      await run(`window.__mock=(ch)=>ch==='dup:drives'?[]:ch==='dup:scan'?{total:1,groups:[{files:[{path:'/tmp/fixture-a',size:1000,mtime:1},{path:'/tmp/fixture-b',size:1000,mtime:2}]}]}:null; [...document.querySelectorAll('#main button')].find(e=>e.textContent===T('findDupes')).click()`);
+      await sleep(200);
+      assert.deepEqual(await run("[...document.querySelectorAll('#main input[type=checkbox]')].map(e=>e.checked)"),[false,false]);
+      assert.equal(await run("[...document.querySelectorAll('#main button')].find(e=>e.textContent===T('dupMove')).disabled"),true);
+      await run('delete window.__mock');
+    }
+    return finish('Keyboard group and route navigation, retained focus, localized missing-folder message and unchecked duplicate choices');
+  }
+  if (MODE === 'settings-nav') {
+    const assert = require('node:assert/strict');
+    const w = wins[0], wc = w.webContents;
+    w.setContentSize(950, 600);
+    for (const lang of ['ar','en']) {
+      const r = await wc.executeJavaScript(`(() => {
+        state.boot.settings.lang = ${JSON.stringify(lang)};
+        applyLang(); state.open=Object.fromEntries(groups.map(([g])=>[g,true]));
+        go('dashboard'); const links=document.querySelector('#navLinks'); const link=document.querySelector('#navSettings');
+        links.scrollTop=links.scrollHeight;
+        const before=link.getBoundingClientRect().bottom;
+        link.click();
+        return {route:state.page, title:document.querySelector('#main h1').textContent, expected:T('setTitle'),
+          fixed:before===link.getBoundingClientRect().bottom, visible:link.getBoundingClientRect().bottom<=window.innerHeight,
+          overflow:links.scrollHeight>links.clientHeight, duplicate:[...links.querySelectorAll('a')].some(a=>a.textContent===T('nav_settings')),
+          current:link.getAttribute('aria-current'), outside:link.parentElement.id==='navFooter', dir:document.documentElement.dir,
+          groupIcons:links.querySelectorAll('.grp svg').length, settingsIcons:link.querySelectorAll('svg').length,
+          count:pages.length};
+      })()`);
+      assert.deepEqual(r,{route:'settings',title:r.expected,expected:r.expected,fixed:true,visible:true,overflow:true,duplicate:false,current:'page',outside:true,dir:lang==='ar'?'rtl':'ltr',groupIcons:6,settingsIcons:1,count:26});
+      await wc.executeJavaScript("state.open={overview:true,safetyG:true};renderNav()");
+      await sleep(200);
+      const p=process.env.SMOKE_SHOT; if(p) fs.writeFileSync(path.join(p,'tweaks-0310-settings-'+lang+'.png'),(await wc.capturePage()).toPNG());
+    }
+    return finish('Settings fixed and visible across scroll and locale; 26 routes retained');
+  }
   if (MODE === 'about') { // the About card must not list the other apps, and must keep the developer line
     const wc = wins[0].webContents; await wc.executeJavaScript("go('settings')"); await sleep(900);
     const txt = await wc.executeJavaScript("document.getElementById('main').innerText");
@@ -79,7 +134,7 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
   if (MODE === 'main') {
     if (wins.length !== 1) errors.push('expected 1 window, got ' + wins.length);
     const wc = wins[0].webContents;
-    const pages = await wc.executeJavaScript("[].concat(...groups.map((g)=>g[1]))");
+    const pages = await wc.executeJavaScript("pages.slice()");
     for (const p of pages) { await wc.executeJavaScript(`go('${p}')`); await sleep(900); const n = await wc.executeJavaScript("document.getElementById('main').children.length"); if (!n) errors.push('page empty: ' + p); }
     // dashboard: the temperature card must exist at once (the old loop ended before it was drawn)
     await wc.executeJavaScript("go('settings')"); await sleep(600);
