@@ -149,3 +149,10 @@ body.light #nav .grp{color:#556}
 #navFooter{flex:none;padding:8px 0;border-top:1px solid var(--pn2);margin-top:8px}
 #navSettings{min-height:34px;display:flex;align-items:center;font-weight:700;text-decoration:none}
 #navSettings:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+
+.nav-heading,#navSettings{display:flex;align-items:center;gap:8px}
+.nav-mark{display:inline-flex;width:17px;height:17px;flex:none;color:#b6c9e9}
+.nav-mark svg{width:100%;height:100%}
+#nav a.on .nav-mark{color:white}
+body.light .nav-mark{color:#385578}
+#navSettings.on{--nav-glyph-bg:var(--ac)}

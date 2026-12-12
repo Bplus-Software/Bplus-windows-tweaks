@@ -78,11 +78,11 @@ function renderNav() {
   if (owner && state.lastOwner !== state.page) { state.open[owner[0]] = true; state.lastOwner = state.page; }
   $('#navLinks').replaceChildren(...groups.flatMap(([g, ps]) => {
     const open = state.open[g] === true;
-    return [h('div', { class: 'grp', onclick: () => { state.open[g] = !open; renderNav(); } }, h('span', {}, T('grp_' + g)), h('i', {}, open ? '\u25BE' : '\u25B8')),
+    return [h('div', { class: 'grp', onclick: () => { state.open[g] = !open; renderNav(); } }, h('span', { class: 'nav-heading' }, navMark(g), T('grp_' + g)), h('i', {}, open ? '\u25BE' : '\u25B8')),
       ...(open ? ps.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, navName(p))) : [])];
   }));
   const settingsLink = $('#navSettings');
-  settingsLink.textContent = navName('settings');
+  settingsLink.replaceChildren(navMark('settings'), navName('settings'));
   settingsLink.classList.toggle('on', state.page === 'settings');
   if (state.page === 'settings') settingsLink.setAttribute('aria-current', 'page');
   else settingsLink.removeAttribute('aria-current');

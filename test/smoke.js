@@ -62,9 +62,10 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
           fixed:before===link.getBoundingClientRect().bottom, visible:link.getBoundingClientRect().bottom<=window.innerHeight,
           overflow:links.scrollHeight>links.clientHeight, duplicate:[...links.querySelectorAll('a')].some(a=>a.textContent===T('nav_settings')),
           current:link.getAttribute('aria-current'), outside:link.parentElement.id==='navFooter', dir:document.documentElement.dir,
+          groupIcons:links.querySelectorAll('.grp svg').length, settingsIcons:link.querySelectorAll('svg').length,
           count:pages.length};
       })()`);
-      assert.deepEqual(r,{route:'settings',title:r.expected,expected:r.expected,fixed:true,visible:true,overflow:true,duplicate:false,current:'page',outside:true,dir:lang==='ar'?'rtl':'ltr',count:26});
+      assert.deepEqual(r,{route:'settings',title:r.expected,expected:r.expected,fixed:true,visible:true,overflow:true,duplicate:false,current:'page',outside:true,dir:lang==='ar'?'rtl':'ltr',groupIcons:6,settingsIcons:1,count:26});
       await wc.executeJavaScript("state.open={overview:true,safetyG:true};renderNav()");
       await sleep(200);
       const p=process.env.SMOKE_SHOT; if(p) fs.writeFileSync(path.join(p,'tweaks-0310-settings-'+lang+'.png'),(await wc.capturePage()).toPNG());
