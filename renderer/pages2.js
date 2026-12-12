@@ -12,8 +12,11 @@ async function runJob(title, fn) {
   const iv = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); tm.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }, 1000);
   const off = window.api.on('job:progress', report);
   let r;
-  try { r = await fn(report); } finally { clearInterval(iv); off(); jobActive = false; }
-  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: 'ok' }, '\u2713 ' + title + '  (' + tm.textContent + ')')));
+  try { r = await fn(report); }
+  catch (_) { r = { error: T('failed') }; }
+  finally { clearInterval(iv); off(); jobActive = false; }
+  const fail = !r || r === false || r.error || r.ok === false;
+  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: fail ? 'wr' : 'ok' }, (fail ? T('failed') + ': ' : '\u2713 ') + title + '  (' + tm.textContent + ')')));
   setTimeout(() => { if (!jobActive) el.hidden = true; }, 6000);
   return r;
 }
