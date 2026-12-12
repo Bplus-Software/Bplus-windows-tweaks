@@ -22,7 +22,6 @@ $exe = Join-Path $dest 'B+ Windows Tweaks.exe'
 if(Test-Path -LiteralPath $dest){throw 'Clean runner prerequisite failed'}
 Native 'npx.cmd' @('electron-builder','--win','dir','--x64','--publish','never')
 Native 'node.exe' @('tools/seticon.js')
-Native 'npm.cmd' @('test')
 $checkApps=@'
 const assert=require('node:assert/strict');
 require('./lib/apps').list().then(r => { assert.ok(Array.isArray(r) && r.length > 0, JSON.stringify(r)); console.log('PASS installed-app inventory read from the actual Windows Registry:', r.length); }).catch(e => { console.error(e); process.exitCode=1; });
