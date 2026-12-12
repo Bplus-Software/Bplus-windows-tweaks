@@ -13,7 +13,7 @@ function ColdStart($Exe) {
   try { Start-Sleep -Seconds 5; $p.Refresh(); if($p.HasExited){throw "App quit on cold start with $($p.ExitCode)"} }
   finally { if(!$p.HasExited){$null=$p.CloseMainWindow(); if(!$p.WaitForExit(7000)){ $p.Kill();$p.WaitForExit() } } }
 }
-$root=Join-Path $env:RUNNER_TEMP 'tweaks-ci'
+$root=Join-Path $env:LOCALAPPDATA 'TweaksCiInstallFixture'
 New-Item -ItemType Directory -Path $root | Out-Null
 $setup = Join-Path $root 'ci-0.3.9.exe'
 $prev = Join-Path $root 'ci-0.3.8.exe'
@@ -22,7 +22,7 @@ $exe = Join-Path $dest 'B+ Windows Tweaks.exe'
 if(Test-Path -LiteralPath $dest){throw 'Clean runner prerequisite failed'}
 Native 'npx.cmd' @('electron-builder','--win','dir','--x64','--publish','never')
 Native 'node.exe' @('tools/seticon.js')
-Native 'choco.exe' @('install','nsis','--yes','--no-progress')
+if (!(Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'))) { Native 'choco.exe' @('install','nsis','--yes','--no-progress') }
 $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
 if (!(Test-Path -LiteralPath $nsis)) { $nsis=(Get-Command makensis.exe -ErrorAction Stop).Source }
 $inputDir=[IO.Path]::GetFullPath((Join-Path (Get-Location) 'dist\win-unpacked'))

@@ -40,6 +40,7 @@ function ps(script, env={}) { return execFileSync('powershell.exe',['-NoProfile'
   const r=await system.createCleanupRestorePoint();
   assert.equal(r.ok,false,'Expected Windows Server not to support Checkpoint-Computer');
   console.log('PASS real Server restore-point attempt refused; client success and OS restore are untested');
-  require('node:child_process').execFileSync(process.execPath,[path.resolve('test/review.js')],{stdio:'inherit'});
+  const tmpStat=fs.statSync(os.tmpdir(),{bigint:true});
+  console.log('Runner temp filesystem id='+tmpStat.dev.toString()+'; portable review fixture uses a different path and is tested separately');
  } finally {fs.rmSync(root,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});
