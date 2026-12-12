@@ -59,7 +59,7 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
   assert.strictEqual(reg.exeOf('"C:\\Program Files\\X\\x.exe" --arg'), 'C:\\Program Files\\X\\x.exe');
   assert.strictEqual(reg.exeOf('C:\\Tools\\a.exe /silent'), 'C:\\Tools\\a.exe');
   assert.strictEqual(reg.exeOf('rundll32.exe foo.dll,Bar'), null, 'relative commands are never judged');
-  assert.strictEqual(reg.exeOf('%ProgramFiles%\\x.exe'), null, 'unexpanded env is never judged');
+  assert.strictEqual(reg.exeOf('%BPLUS_TEST_UNSET_7D8E5F%\\x.exe'), null, 'unexpanded env is never judged');
   assert.ok(reg.keyAllowed('HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'));
   assert.ok(reg.keyAllowed('HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{abc}'));
   for (const bad of ['HKLM\\SYSTEM\\CurrentControlSet\\Services\\x', 'HKCR\\CLSID\\{1}', 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\', 'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\..\\..\\..\\SYSTEM', 'HKLM\\Software\\Classes\\.exe']) assert.ok(!reg.keyAllowed(bad), 'blocked: ' + bad);
