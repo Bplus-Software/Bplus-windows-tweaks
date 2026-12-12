@@ -15,27 +15,35 @@ function ColdStart($Exe) {
 }
 $root=Join-Path $env:LOCALAPPDATA 'TweaksCiInstallFixture'
 New-Item -ItemType Directory -Path $root | Out-Null
-$setup = Join-Path $root 'ci-0.3.9.exe'
-$prev = Join-Path $root 'ci-0.3.8.exe'
+$setup = Join-Path $root 'ci-0.3.11.exe'
+$prev = Join-Path $root 'ci-0.3.10.exe'
 $dest = Join-Path $env:ProgramFiles 'Bplus Software\B+ Windows Tweaks'
 $exe = Join-Path $dest 'B+ Windows Tweaks.exe'
 if(Test-Path -LiteralPath $dest){throw 'Clean runner prerequisite failed'}
 Native 'npx.cmd' @('electron-builder','--win','dir','--x64','--publish','never')
 Native 'node.exe' @('tools/seticon.js')
+Native 'npm.cmd' @('test')
+$checkApps=@'
+const assert=require('node:assert/strict');
+require('./lib/apps').list().then(r => { assert.ok(Array.isArray(r) && r.length > 0, JSON.stringify(r)); console.log('PASS installed-app inventory read from the actual Windows Registry:', r.length); }).catch(e => { console.error(e); process.exitCode=1; });
+'@
+$checkApps | node.exe
+if ($LASTEXITCODE -ne 0) { throw 'Windows installed programs list failed' }
+
 if (!(Test-Path -LiteralPath (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'))) { Native 'choco.exe' @('install','nsis','--yes','--no-progress') }
 $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
 if (!(Test-Path -LiteralPath $nsis)) { $nsis=(Get-Command makensis.exe -ErrorAction Stop).Source }
 $inputDir=[IO.Path]::GetFullPath((Join-Path (Get-Location) 'dist\win-unpacked'))
 Push-Location build
-try { Native $nsis @("/DSRC=$inputDir","/DOUTFILE=$setup",'/DVERSION=0.3.9','installer.nsi') } finally { Pop-Location }
+try { Native $nsis @("/DSRC=$inputDir","/DOUTFILE=$setup",'/DVERSION=0.3.11','installer.nsi') } finally { Pop-Location }
 Setup $setup
-if((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -notlike '0.3.9*'){throw '0.3.9 exe version not present'}
+if((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -notlike '0.3.11*'){throw '0.3.11 exe version not present'}
 ColdStart $exe
 Write-Host 'PASS actual Windows Server clean install and cold process launch (no normal UAC)'
 Setup (Join-Path $dest 'Uninstall.exe')
 if(Test-Path -LiteralPath $exe){throw 'Clean uninstall left the installed binary'}
-Invoke-WebRequest -UseBasicParsing 'https://github.com/Bplus-Software/Bplus-windows-tweaks/releases/download/v0.3.8/Bplus-Windows-Tweaks-Setup-0.3.8.exe' -OutFile $prev
-if ((Get-FileHash -Algorithm SHA256 -LiteralPath $prev).Hash -ne 'e61f67e7aae2b840e631694968f0c1a93796200db1d2ca85d491a92dfdb3c9b5'){throw 'Baseline checksum mismatch'}
+Invoke-WebRequest -UseBasicParsing 'https://github.com/Bplus-Software/Bplus-windows-tweaks/releases/download/v0.3.10/Bplus-Windows-Tweaks-Setup-0.3.10.exe' -OutFile $prev
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $prev).Hash -ne 'cf6f97c358219d217434213459a7199f4aa1b437618093e0c08d8c5f98821c06'){throw 'Baseline checksum mismatch'}
 Setup $prev
 $pref=Join-Path $env:RUNNER_TEMP 'tweaks-ci-profile\settings.json'
 $null=New-Item -ItemType Directory -Force -Path (Split-Path $pref)
@@ -57,12 +65,12 @@ $runUpdater | node.exe
 if ($LASTEXITCODE -ne 0) { throw 'Updater launch helper failed' }
 for($i=0; $i -lt 60; $i++) {
   Start-Sleep -Seconds 1
-  if((Test-Path -LiteralPath $exe) -and (Get-Item -LiteralPath $exe).VersionInfo.FileVersion -like '0.3.9*' -and !(Get-Process -Name 'ci-0.3.9' -ErrorAction SilentlyContinue)){ break }
+  if((Test-Path -LiteralPath $exe) -and (Get-Item -LiteralPath $exe).VersionInfo.FileVersion -like '0.3.11*' -and !(Get-Process -Name 'ci-0.3.11' -ErrorAction SilentlyContinue)){ break }
 }
 # The updater asks Setup to relaunch the installed app. Stop only that exact test binary before an independent cold launch.
 Get-Process -Name 'B+ Windows Tweaks' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | ForEach-Object { Stop-Process -Id $_.Id -ErrorAction SilentlyContinue }
-if((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -notlike '0.3.9*'){throw 'Upgrade did not replace version'}
+if((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -notlike '0.3.11*'){throw 'Upgrade did not replace version'}
 if([IO.File]::ReadAllText($pref) -ne '{"autoCheck":false,"tray":false,"trayAsked":true,"theme":"light"}'){throw 'Upgrade changed the synthetic profile fixture'}
 ColdStart $exe
-Write-Host 'PASS actual 0.3.8 to 0.3.9 Windows Server upgrade, profile marker survived, cold launch'
+Write-Host 'PASS actual 0.3.10 to 0.3.11 Windows Server upgrade, profile marker survived, cold launch'
 Write-Host 'NOT RUN: ordinary UAC, natural rollback failure, updater GUI and app Save prompt on x64 Windows 11.'
