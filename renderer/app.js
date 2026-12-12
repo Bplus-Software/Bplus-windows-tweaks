@@ -76,11 +76,14 @@ function renderNav() {
   if (!state.open) state.open = {};
   const owner = groups.find(([, ps]) => ps.includes(state.page));
   if (owner && state.lastOwner !== state.page) { state.open[owner[0]] = true; state.lastOwner = state.page; }
-  $('#navLinks').replaceChildren(...groups.flatMap(([g, ps]) => {
+  const links = $('#navLinks');
+  const scrollTop = links.scrollTop;
+  links.replaceChildren(...groups.flatMap(([g, ps]) => {
     const open = state.open[g] === true;
     return [h('div', { class: 'grp', onclick: () => { state.open[g] = !open; renderNav(); } }, h('span', { class: 'nav-heading' }, navMark(g), T('grp_' + g)), h('i', {}, open ? '\u25BE' : '\u25B8')),
       ...(open ? ps.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, navName(p))) : [])];
   }));
+  links.scrollTop = scrollTop;
   const settingsLink = $('#navSettings');
   settingsLink.replaceChildren(navMark('settings'), navName('settings'));
   settingsLink.classList.toggle('on', state.page === 'settings');
@@ -102,12 +105,16 @@ async function dashboard(m) {
   const box = h('div', {}); m.append(box);
   const row = h('div', { class: 'row' }, h('button', { id: 'anBtn', onclick: runScore }, T('analyze')));
   async function runScore() {
-    $('#anBtn').disabled = true; $('#anBtn').textContent = T('analyzing');
-    const r = await call('score');
-    state.sys = r.sys; renderNav();
-    if (r.error) { toast(r.error); return; }
-    state.scan = r.items; state.dash = r; draw();
-    $('#anBtn') && ($('#anBtn').disabled = false, $('#anBtn').textContent = T('analyze'));
+    const btn = $('#anBtn');
+    if (!btn || btn.disabled) return;
+    btn.disabled = true; btn.textContent = T('analyzing');
+    try {
+      const r = await call('score');
+      if (!r || r.error) { toast(r?.error || T('failed')); return; }
+      state.sys = r.sys; state.scan = r.items; state.dash = r;
+      renderNav();
+      if (btn.isConnected) draw();
+    } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = T('analyze'); } }
   }
   async function freeRam() {
     const b = $('#ramBtn'); b.disabled = true; b.textContent = T('analyzing');
@@ -505,7 +512,11 @@ async function restore(m) {
 // ---------- Settings ----------
 async function settings(m) {
   const s = state.boot.settings;
-  const set = async (patch) => { state.boot.settings = await call('settings:set', patch); applyLang(); renderNav(); renderPage(); };
+  const set = async (patch) => {
+    const next = await call('settings:set', patch);
+    if (!next || next.error || !next.lang || !next.theme) { toast(T('failed')); if (state.page === 'settings') renderPage(); return; }
+    state.boot.settings = next; applyLang(); renderNav(); renderPage();
+  };
   m.append(h('h1', {}, T('setTitle')));
   const sel = (opts, cur, cb) => { const e = h('select', { onchange: (ev) => cb(ev.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === cur }, t))); return e; };
   const stat = h('p', { class: 'muted' }); const prog = h('div', { class: 'bar', hidden: true }, h('i', { style: 'width:0' }));
