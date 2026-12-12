@@ -20,6 +20,45 @@ const updater=require('../lib/updater'), system=require('../lib/system'), win=re
   vm.runInContext(source.slice(source.indexOf("h('lo:clean'"),source.indexOf("h('lo:undo'")),scope);
   const stopped=await scope.handler(['a']);assert.equal(stopped.error,'restorePointRequired');assert.equal(stopped.done,0);
   const orig=win.ps;try{win.ps=async()=>({ok:true,out:'RP_OK unrelated'});assert.equal((await system.createCleanupRestorePoint()).ok,false);win.ps=async(code)=>{assert.match(code,/Description -ceq \$name/);return {ok:true,out:'RP_OK\n'};};assert.equal((await system.createCleanupRestorePoint()).ok,true);}finally{win.ps=orig;}
-  console.log('Review regression tests passed: changing/missing/alias duplicates, missing/changed installer checksum, hard stop before leftover mutation');
+  // An interrupted transfer must reject and remove its private partial file. A second try can finish.
+  const dl = path.join(dir, 'retry'); let attempts = 0;
+  const payload = Buffer.from('verified fixture');
+  const release = { url: 'fixture', name: 'Setup.exe', size: payload.length, sha256: crypto.createHash('sha256').update(payload).digest('hex') };
+  const response = chunks => ({ ok: true, headers: { get: () => String(payload.length) }, body: chunks });
+  const download = await updater.download(release, dl, ()=>{}, { sleep: async()=>{}, fetchFn: async()=>response((async function* () {
+    if (++attempts === 1) { yield payload.subarray(0,3); throw Error('interrupted'); }
+    yield payload;
+  })()) });
+  assert.equal(attempts, 2); assert.deepEqual(fs.readFileSync(download), payload); assert.deepEqual(fs.readdirSync(dl), ['Setup.exe']);
+  const absent = path.join(dir, 'missing', 'Setup.exe');
+  await assert.rejects(updater.downloadOnce(release, absent, ()=>{},async()=>response((async function* () { yield payload; })())), { code: 'ENOENT' });
+
+  const scanScope = vm.createContext({ h:(_,fn)=>{scanScope.handler=fn;}, fs,path,lastDupGroups:[{}],prog:()=>{},cleaner:{
+    buildTargets:()=>[{id:'duplicates'}],scanDuplicates:async(_t,o)=>{ scanScope.roots=o.roots; return {groups:[],size:0}; }
+  }});
+  vm.runInContext(source.slice(source.indexOf("h('dup:scan'"),source.indexOf("h('dup:delete'")),scanScope);
+  assert.equal((await scanScope.handler({where:'folder',path:path.join(dir,'missing')})).error,'dupUnavailable');
+  assert.equal(scanScope.lastDupGroups.length,0); assert.equal(scanScope.roots,undefined);
+  await scanScope.handler({where:'folder',path:dir}); assert.equal(scanScope.roots[0],dir);
+  await scanScope.handler({where:'common'}); assert.equal(scanScope.roots,null);
+
+  const repair = vm.createContext({ h:(_,fn)=>{repair.handler=fn;}, win:{isAdmin:async()=>true}, prog:()=>{},
+    system:{ createCleanupRestorePoint:async(kind)=>{assert.equal(kind,'repair');return {ok:false};} },
+    fixes:{byId:()=>({adv:true}),fix:()=>{throw Error('Must not call repair');}} });
+  vm.runInContext(source.slice(source.indexOf("h('pb:fix'"),source.indexOf('// ---- registry cleaner')),repair);
+  assert.equal((await repair.handler('netreset')).error,'restorePointRequired');
+  repair.win.isAdmin=async()=>false; assert.equal((await repair.handler('netreset')).needsAdmin,true);
+
+  const apps = require('../lib/apps'); const saved = [win.isWin,win.psJson];
+  try {
+    win.isWin=true; win.psJson=async()=>null; assert.equal((await apps.list()).error,'appsReadFailed');
+    win.psJson=async()=>({ok:true,entries:[]}); assert.deepEqual(await apps.list(),[]);
+    const a={DisplayName:'Alpha',DisplayVersion:'1',PSPath:'key-a',UninstallString:'alpha.exe'};
+    const b={DisplayName:'Beta',DisplayVersion:'1',PSPath:'key-b',UninstallString:'beta.exe'};
+    win.psJson=async()=>({ok:true,entries:[a,b]}); const first=await apps.list();
+    win.psJson=async()=>({ok:true,entries:[b,a]}); const second=await apps.list();
+    assert.equal(first[0].id,second[1].id);assert.equal(first[1].id,second[0].id);
+  } finally { [win.isWin,win.psJson]=saved; }
+  console.log('Review regression tests passed: changing/missing/alias duplicates, missing/changed installer checksum, hard stops before mutations, wrong folder refusal, update I/O recovery, uninstall inventory failures');
  } finally {fs.rmSync(dir,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

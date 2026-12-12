@@ -68,7 +68,7 @@ select,input[type=text],input[type=number]{background:var(--pn);color:var(--tx);
 #nav a{color:#c5cbd8;font-size:13.5px}
 body.light #nav a{color:#3a4152}
 #nav a:hover{color:var(--tx)}
-#nav a.on{color:#fff}
+#nav a.on,body.light #nav a.on{color:#fff}
 #nav .grp{color:#9aa3b5;font-size:11.5px}
 body.light #nav .grp{color:#556}
 #adminTag{color:#aab2c2}
@@ -156,3 +156,12 @@ body.light #nav .grp{color:#556}
 #nav a.on .nav-mark{color:white}
 body.light .nav-mark{color:#385578}
 #navSettings.on{--nav-glyph-bg:var(--ac)}
+
+#nav button.grp{background:transparent;border-radius:0;text-align:start;width:100%;font-family:inherit;flex-shrink:0}
+#nav .nav-group-items{display:flex;flex-direction:column;gap:2px}
+#nav .nav-group-items[hidden]{display:none}
+#nav .nav-group-items a{text-decoration:none}
+#nav button.grp:focus-visible,#nav .nav-group-items a:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
+
+body.light #nav a.on{background:#245fca}
+body.light #main [role=status].bd{color:#a62828}

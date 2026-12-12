@@ -2,10 +2,12 @@
 // Launch smoke check: run with  xvfb-run -a npx electron --no-sandbox test/smoke.js  (host Linux, no Windows features).
 // Starts the real main.js, opens every page, then runs the right-click small window flow against a temp file. Prints errors and exits non-zero on any.
 const { app, BrowserWindow } = require('electron');
+app.setVersion(require('../package.json').version);
 const path = require('path'), fs = require('fs'), os = require('os');
 const errors = [];
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'smoke-'));
 const UD = process.env.SMOKE_UD || path.join(tmp, 'ud'); app.setPath('userData', UD);
+if (!process.env.SMOKE_UD) { fs.mkdirSync(UD, { recursive: true }); fs.writeFileSync(path.join(UD,'settings.json'), JSON.stringify({autoCheck:false,trayAsked:true})); }
 const fdargs = require('../lib/fdargs'); const realParse = fdargs.parse;
 const target = path.join(tmp, 'victim', 'a.txt'); fs.mkdirSync(path.dirname(target)); fs.writeFileSync(target, 'x');
 const MODE = process.env.SMOKE_MODE || 'main';
@@ -45,6 +47,33 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
     const txt = await wc.executeJavaScript("document.getElementById('main').innerText"); if (/null/.test(txt)) errors.push('the page shows the text null'); 
     const tagW = await wc.executeJavaScript("Math.max(...[...document.querySelectorAll('.pb-tag')].map((t)=>t.getBoundingClientRect().width))"); if (tagW > 140) errors.push('badge stretched: ' + tagW);
     fs.writeFileSync(out, (await wc.capturePage()).toPNG()); await wc.executeJavaScript("document.getElementById('main').scrollTo(0, 99999); window.scrollTo(0, 99999)"); await sleep(300); fs.writeFileSync(out.replace('.png', '-bottom.png'), (await wc.capturePage()).toPNG()); return finish(JSON.stringify({ tagW, shot: out }));
+  }
+  if (MODE === 'review-nav') {
+    const assert = require('node:assert/strict');
+    const w = wins[0], wc = w.webContents;
+    w.setContentSize(950, 600);
+    const run = js => wc.executeJavaScript(js);
+    const key = async (keyCode) => { wc.sendInputEvent({type:'keyDown',keyCode}); wc.sendInputEvent({type:'keyUp',keyCode}); await sleep(100); };
+    for (const lang of ['ar','en']) {
+      await run(`state.boot.settings.lang=${JSON.stringify(lang)}; state.boot.settings.theme=${JSON.stringify(lang==='ar'?'light':'dark')}; applyLang(); state.open={overview:true}; go('dashboard'); document.querySelector('#nav-group-cleanG').focus()`);
+      await key('Space');
+      assert.equal(await run("document.activeElement.id + ':' + document.activeElement.getAttribute('aria-expanded')"),'nav-group-cleanG:true');
+      await key('Tab'); assert.equal(await run('document.activeElement.id'),'nav-route-clean');
+      await key('Tab'); await key('Tab'); assert.equal(await run('document.activeElement.id'),'nav-route-duplicates');
+      await run(`window.__mock=(ch)=>ch==='dup:drives'?[]:ch==='dup:pickFolder'?'/tmp/removed-folder':ch==='dup:scan'?{error:'dupUnavailable'}:null; void 0`);
+      await key('Enter');
+      assert.equal(await run("state.page + ':' + document.activeElement.getAttribute('aria-current')"),'duplicates:page');
+      await run("(() => { const sel = document.querySelector('#main select'); sel.value='folder';sel.dispatchEvent(new Event('change')); })()"); await sleep(100);
+      await run("[...document.querySelectorAll('#main button')].find(e=>e.textContent===T('findDupes')).click()"); await sleep(200);
+      assert.equal(await run("document.querySelector('#main [role=status]').textContent === T('dupUnavailable') && !!document.querySelector('#main button')"),true);
+      if (process.env.SMOKE_SHOT) fs.writeFileSync(path.join(process.env.SMOKE_SHOT, 'tweaks-review-'+lang+'.png'),(await wc.capturePage()).toPNG());
+      await run(`window.__mock=(ch)=>ch==='dup:drives'?[]:ch==='dup:scan'?{total:1,groups:[{files:[{path:'/tmp/fixture-a',size:1000,mtime:1},{path:'/tmp/fixture-b',size:1000,mtime:2}]}]}:null; [...document.querySelectorAll('#main button')].find(e=>e.textContent===T('findDupes')).click()`);
+      await sleep(200);
+      assert.deepEqual(await run("[...document.querySelectorAll('#main input[type=checkbox]')].map(e=>e.checked)"),[false,false]);
+      assert.equal(await run("[...document.querySelectorAll('#main button')].find(e=>e.textContent===T('dupMove')).disabled"),true);
+      await run('delete window.__mock');
+    }
+    return finish('Keyboard group and route navigation, retained focus, localized missing-folder message and unchecked duplicate choices');
   }
   if (MODE === 'settings-nav') {
     const assert = require('node:assert/strict');
