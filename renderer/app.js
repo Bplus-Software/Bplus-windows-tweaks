@@ -62,8 +62,8 @@ const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mB
 function M(s) { if (typeof s !== 'string') return s; for (const [re, k] of MSG) { const m = s.match(re); if (m) return T(k).replace('{n}', m[1] || ''); } return s; }
 function tmsg(r) { if (r && typeof r === 'object') { if (Array.isArray(r)) r.forEach(tmsg); else if (typeof r.msg === 'string') r.msg = M(r.msg); } return r; }
 const call = (ch, ...a) => (window.__mock ? Promise.resolve(window.__mock(ch, ...a)) : window.api.invoke(ch, ...a).then(tmsg)); // __mock exists only in the smoke test
-const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['problems', 'apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['guard', 'forcedel', 'restore', 'settings']]];
-const pages = groups.flatMap((g) => g[1]);
+const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['problems', 'apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['guard', 'forcedel', 'restore']]];
+const pages = [...groups.flatMap((g) => g[1]), 'settings'];
 const navName = (p) => T('nav_' + p);
 
 function applyLang() {
@@ -81,6 +81,11 @@ function renderNav() {
     return [h('div', { class: 'grp', onclick: () => { state.open[g] = !open; renderNav(); } }, h('span', {}, T('grp_' + g)), h('i', {}, open ? '\u25BE' : '\u25B8')),
       ...(open ? ps.map((p) => h('a', { class: p === state.page ? 'on' : '', onclick: () => go(p) }, navName(p))) : [])];
   }));
+  const settingsLink = $('#navSettings');
+  settingsLink.textContent = navName('settings');
+  settingsLink.classList.toggle('on', state.page === 'settings');
+  if (state.page === 'settings') settingsLink.setAttribute('aria-current', 'page');
+  else settingsLink.removeAttribute('aria-current');
   const tag = $('#adminTag');
   if (state.sys) tag.replaceChildren(...(state.sys.admin ? [h('span', { class: 'ok' }, '● ' + T('admin'))] : [h('span', {}, T('notAdmin')), h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))]));
 }
@@ -580,6 +585,7 @@ async function settings(m) {
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software') }, T('githubPage')), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')))));
 }
 
+$('#navSettings').addEventListener('click', e => { e.preventDefault(); go('settings'); });
 window.api.on('nav', (p) => { if (pages.includes(p)) go(p); });
 window.api.on('ram:auto', (r) => { const res = $('#ramRes'); if (res) res.textContent = T('ramDone') + ': ' + fmt(r.freed) + ' (' + r.count + ' ' + T('ramProcs') + '), ' + new Date().toLocaleTimeString(); });
 (async function init() {

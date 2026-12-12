@@ -46,6 +46,31 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
     const tagW = await wc.executeJavaScript("Math.max(...[...document.querySelectorAll('.pb-tag')].map((t)=>t.getBoundingClientRect().width))"); if (tagW > 140) errors.push('badge stretched: ' + tagW);
     fs.writeFileSync(out, (await wc.capturePage()).toPNG()); await wc.executeJavaScript("document.getElementById('main').scrollTo(0, 99999); window.scrollTo(0, 99999)"); await sleep(300); fs.writeFileSync(out.replace('.png', '-bottom.png'), (await wc.capturePage()).toPNG()); return finish(JSON.stringify({ tagW, shot: out }));
   }
+  if (MODE === 'settings-nav') {
+    const assert = require('node:assert/strict');
+    const w = wins[0], wc = w.webContents;
+    w.setContentSize(950, 600);
+    for (const lang of ['ar','en']) {
+      const r = await wc.executeJavaScript(`(() => {
+        state.boot.settings.lang = ${JSON.stringify(lang)};
+        applyLang(); state.open=Object.fromEntries(groups.map(([g])=>[g,true]));
+        go('dashboard'); const links=document.querySelector('#navLinks'); const link=document.querySelector('#navSettings');
+        links.scrollTop=links.scrollHeight;
+        const before=link.getBoundingClientRect().bottom;
+        link.click();
+        return {route:state.page, title:document.querySelector('#main h1').textContent, expected:T('setTitle'),
+          fixed:before===link.getBoundingClientRect().bottom, visible:link.getBoundingClientRect().bottom<=window.innerHeight,
+          overflow:links.scrollHeight>links.clientHeight, duplicate:[...links.querySelectorAll('a')].some(a=>a.textContent===T('nav_settings')),
+          current:link.getAttribute('aria-current'), outside:link.parentElement.id==='navFooter', dir:document.documentElement.dir,
+          count:pages.length};
+      })()`);
+      assert.deepEqual(r,{route:'settings',title:r.expected,expected:r.expected,fixed:true,visible:true,overflow:true,duplicate:false,current:'page',outside:true,dir:lang==='ar'?'rtl':'ltr',count:26});
+      await wc.executeJavaScript("state.open={overview:true,safetyG:true};renderNav()");
+      await sleep(200);
+      const p=process.env.SMOKE_SHOT; if(p) fs.writeFileSync(path.join(p,'tweaks-0310-settings-'+lang+'.png'),(await wc.capturePage()).toPNG());
+    }
+    return finish('Settings fixed and visible across scroll and locale; 26 routes retained');
+  }
   if (MODE === 'about') { // the About card must not list the other apps, and must keep the developer line
     const wc = wins[0].webContents; await wc.executeJavaScript("go('settings')"); await sleep(900);
     const txt = await wc.executeJavaScript("document.getElementById('main').innerText");
@@ -79,7 +104,7 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
   if (MODE === 'main') {
     if (wins.length !== 1) errors.push('expected 1 window, got ' + wins.length);
     const wc = wins[0].webContents;
-    const pages = await wc.executeJavaScript("[].concat(...groups.map((g)=>g[1]))");
+    const pages = await wc.executeJavaScript("pages.slice()");
     for (const p of pages) { await wc.executeJavaScript(`go('${p}')`); await sleep(900); const n = await wc.executeJavaScript("document.getElementById('main').children.length"); if (!n) errors.push('page empty: ' + p); }
     // dashboard: the temperature card must exist at once (the old loop ended before it was drawn)
     await wc.executeJavaScript("go('settings')"); await sleep(600);

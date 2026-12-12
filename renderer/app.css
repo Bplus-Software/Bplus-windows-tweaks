@@ -142,3 +142,10 @@ body.light #nav .grp{color:#556}
 
 .pb-it .n>span.pb-res{font-weight:700;font-size:13.5px}.pb-it .n>b{display:block}
 .pb-it .n>span.ok{color:var(--ok)}.pb-it .n>span.wr{color:var(--wr)}
+
+/* Settings is independent of expandable navigation, but remains above the existing status area. */
+#nav{overflow:hidden;flex-shrink:0}
+#navLinks{min-height:0;overflow:auto}
+#navFooter{flex:none;padding:8px 0;border-top:1px solid var(--pn2);margin-top:8px}
+#navSettings{min-height:34px;display:flex;align-items:center;font-weight:700;text-decoration:none}
+#navSettings:focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
