@@ -1,0 +1,29 @@
+name: Tweaks 0.3.9 Windows test only
+on:
+  push:
+    branches: [test/windows-tweaks-0.3.9]
+permissions:
+  contents: read
+jobs:
+  win-x64:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Environment and dependencies
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          $os=Get-CimInstance Win32_OperatingSystem
+          Write-Host "OS=$($os.Caption) build=$($os.BuildNumber) arch=$env:PROCESSOR_ARCHITECTURE session=$((Get-Process -Id $PID).SessionId)"
+          Write-Host "Explorer present=$([bool](Get-Process explorer -ErrorAction SilentlyContinue))"
+          npm ci --no-audit --no-fund
+          if($LASTEXITCODE -ne 0){throw 'npm ci failed'}
+      - name: Native filesystem and Recycle Bin fixtures
+        shell: powershell
+        run: node qa/windows-native.cjs
+      - name: Build, install and upgrade using a disposable profile
+        shell: powershell
+        run: ./qa/windows-install.ps1
