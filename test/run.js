@@ -146,7 +146,7 @@ const cleaner = require('../lib/clean'), updater = require('../lib/updater');
     for (const m of fsrc.matchAll(/T\('(\w+)'\)/g)) assert.ok(I.ar[m[1]] && I.en[m[1]], 'fd key ' + m[1]);
     for (const m of fsrc.matchAll(/'(fdw_\w+)'/g)) assert.ok(I.ar[m[1]] && I.en[m[1]], 'fd key ' + m[1]);
     for (const m of fsrc.matchAll(/'(fd_)' \+/g)) void m; assert.ok(I.ar.fd_stopped);
-    const mj = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8'); assert.ok(!mj.includes('fdFromArgv') && mj.includes('openFd(') && /fdw:kill/.test(mj));
+    const mj = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8'); assert.ok(!mj.includes('fdFromArgv') && mj.includes('openFd(') && /fdw:closeRetry/.test(mj) && /fdw:permanent/.test(mj) && !/fdw:kill/.test(mj));
   }
 console.log('ALL TESTS PASSED');
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

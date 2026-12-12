@@ -78,9 +78,9 @@ function openFd(items) {
     icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   w.setMenu(null);
-  const rec = { win: w, mode, items: new Set(items.map((i) => i.path)), started: false, pids: new Set(), id: w.webContents.id };
+  const rec = { win: w, mode, items: new Set(items.map((i) => i.path)), started: false, id: w.webContents.id };
   fdWins.set(rec.id, rec);
-  w.on('closed', () => fdWins.delete(rec.id));
+  w.on('closed', () => { fdWins.delete(rec.id); fdRecs.delete(rec.id); });
   w.webContents.on('will-navigate', (e) => e.preventDefault());
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   w.once('ready-to-show', () => { w.show(); w.focus(); });
@@ -274,9 +274,10 @@ h('lo:scan', async (key, name) => {
 });
 h('lo:clean', async (ids) => {
   const sel = (Array.isArray(ids) ? ids : []).map((i) => loItems.get(String(i))).filter(Boolean); if (!sel.length) return { done: 0, failed: 0, results: [] };
-  let rp = null; // a restore point first for every removal (files go to the Recycle Bin, registry/services/tasks are also saved to a backup)
-  { prog({ text: 'Creating a restore point...', pct: 0 }); rp = await system.createRestorePoint(); }
-  const r = await leftovers.clean(sel, dataDir(), { trash: (p) => shell.trashItem(p) });
+  prog({ text: 'Creating a restore point...', pct: 0 });
+  const rp = await system.createCleanupRestorePoint();
+  if (!rp?.ok) return { error: 'restorePointRequired', done: 0, failed: 0, results: [] };
+  const r = await leftovers.clean(sel, dataDir(), { trash: async (p) => { const extra = selfDirs(), v = shred.inspect(p, extra); if (!v.ok || !(await shred.trash(p, extra, v.id)).ok) throw Error('recycle'); } });
   for (const x of r.results) if (x.ok) loItems.delete(x.id);
   logLine({ t: Date.now(), leftovers: { done: r.done, failed: r.failed, restorePoint: !!(rp && rp.ok) } });
   return { ...r, restorePoint: !!(rp && rp.ok) };
@@ -286,7 +287,7 @@ h('lo:bin', () => { try { spawn('explorer.exe', ['shell:RecycleBinFolder'], { de
 
 h('disk:big', async (minMB) => { const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100))); lastBig = r.files.map((f) => f.path); return r.files; });
 h('disk:reveal', (p) => { if (lastBig.includes(p)) { shell.showItemInFolder(p); return true; } return false; });
-h('disk:trash', async (p) => { if (!lastBig.includes(p)) return false; await shell.trashItem(p); lastBig = lastBig.filter((x) => x !== p); return true; });
+h('disk:trash', async (p) => { if (!lastBig.includes(p)) return false; try { await shell.trashItem(p); } catch (_) { return false; } lastBig = lastBig.filter((x) => x !== p); return true; });
 
 h('shred:pick', async () => {
   const r = await dialog.showOpenDialog(mainWin, { properties: ['openFile', 'multiSelections'] });
@@ -308,7 +309,7 @@ h('score', async () => {
 
 // ---- updates: check (manual or by frequency), download with retries, install now / download only / install when the app closes ----
 const UPD_DIR = () => path.join(app.getPath('temp'), 'bplus-wt-update');
-let updFile = null, updPending = false, updStarted = false;
+let updCandidate = null, updPending = false, updStarted = false, updFetching = false;
 const relView = (r) => r && { tag: r.tag, notes: r.notes, prerelease: r.prerelease, page: r.page };
 async function doCheck(auto) {
   const s = readSettings();
@@ -316,42 +317,48 @@ async function doCheck(auto) {
   lastRelease = r.latest;
   if (auto) writeSettings({ ...readSettings(), updLast: Date.now() });
   const skipped = !!(r.newer && r.latest && s.updSkip && s.updSkip === r.latest.tag);
-  return { current: r.current, newer: r.newer && !(auto && skipped), skipped, latest: relView(r.latest) };
+  return { current: r.current, newer: r.newer && !(auto && skipped), skipped, latest: relView(r.latest), checksumRequired: !!r.newer && !updater.validSha(r.latest?.sha256) };
 }
 h('update:check', () => doCheck(false));
 h('update:auto', async () => { if (!updater.shouldAuto(readSettings())) return { skip: true }; return doCheck(true); }); // by the chosen frequency; a skipped version stays quiet
 h('update:skip', (tag) => { writeSettings({ ...readSettings(), updSkip: String(tag || '') }); return true; });
 h('update:install', async (mode) => {
-  if (!lastRelease) return { error: 'noRelease' };
+  const release = lastRelease;
+  if (!release) return { error: 'noRelease' };
+  if (!updater.validSha(release.sha256)) return { error: 'checksum' };
+  if (updFetching) return { error: 'download' };
+  updCandidate = null; updPending = false; updFetching = true;
   const s = readSettings(); const how = mode === 'now' ? 'now' : s.updDownloadOnly ? 'download' : s.updOnClose ? 'close' : 'now';
   const stage = (o) => send('update:stage', o);
   let file;
   try {
     stage({ s: 'download', n: 1 });
-    file = await updater.download(lastRelease, UPD_DIR(), (p) => send('update:progress', p), { onTry: (i, n, last) => stage({ s: 'download', n: i, of: n, last: last ? String(last.message || last) : '' }) });
-  } catch (e) { logLine({ t: Date.now(), update: { tag: lastRelease.tag, stage: 'download', error: String(e.message || e) } }); return { error: 'download', detail: String(e.message || e), dir: UPD_DIR() }; }
-  updFile = file; stage({ s: 'verified' });
-  if (how === 'download') { logLine({ t: Date.now(), update: { tag: lastRelease.tag, file, downloaded: true } }); return { ok: true, downloaded: true, file, dir: path.dirname(file) }; }
-  if (how === 'close') { updPending = true; logLine({ t: Date.now(), update: { tag: lastRelease.tag, file, onClose: true } }); return { ok: true, onClose: true, dir: path.dirname(file) }; }
-  return launchUpdate(file);
+    file = await updater.download(release, UPD_DIR(), (p) => send('update:progress', p), { onTry: (i, n, last) => stage({ s: 'download', n: i, of: n, last: last ? String(last.message || last) : '' }) });
+  } catch (e) { logLine({ t: Date.now(), update: { tag: release.tag, stage: 'download', error: String(e.message || e) } }); return { error: e.code === 'checksum' ? 'checksum' : 'download', detail: String(e.message || e), dir: UPD_DIR() }; }
+  finally { updFetching = false; }
+  const candidate = updCandidate = { file, tag: release.tag, sha256: release.sha256 }; stage({ s: 'verified' });
+  if (how === 'download') { logLine({ t: Date.now(), update: { tag: release.tag, file, downloaded: true } }); return { ok: true, downloaded: true, file, dir: path.dirname(file) }; }
+  if (how === 'close') { updPending = true; logLine({ t: Date.now(), update: { tag: release.tag, file, onClose: true } }); return { ok: true, onClose: true, dir: path.dirname(file) }; }
+  return launchUpdate(candidate);
 });
-async function launchUpdate(file) {
+async function launchUpdate(candidate) {
+  const { file, tag } = candidate;
   send('update:stage', { s: 'launch' });
-  const r = await updater.installRetry(file, { openPath: (f) => shell.openPath(f) });
-  logLine({ t: Date.now(), update: { tag: lastRelease && lastRelease.tag, file, ok: r.ok, via: r.via, reason: r.reason, detail: r.detail, rounds: r.rounds } });
-  if (!r.ok) { if (r.reason !== 'cancelled') shell.showItemInFolder(file); return { error: r.reason, detail: r.detail || '', dir: path.dirname(file) }; }
+  const r = await updater.installVerified(candidate, { openPath: (f) => shell.openPath(f) });
+  logLine({ t: Date.now(), update: { tag, file, ok: r.ok, via: r.via, reason: r.reason, detail: r.detail, rounds: r.rounds } });
+  if (!r.ok) { if (!['cancelled','checksum'].includes(r.reason)) shell.showItemInFolder(file); return { error: r.reason, detail: r.detail || '', dir: path.dirname(file) }; }
   updStarted = true;
   if (r.via !== 'open') setTimeout(() => app.quit(), 1500); // when it was opened by hand the installer closes the app itself
   return { ok: true, via: r.via };
 }
-h('update:installFile', async () => { if (!updFile || !fs.existsSync(updFile)) return { error: 'noFile' }; updPending = false; return launchUpdate(updFile); }); // retry, or install what "download only" saved
+h('update:installFile', async () => { if (!updCandidate) return { error: 'noFile' }; updPending = false; return launchUpdate(updCandidate); }); // retry, or install what "download only" saved
 h('update:cancelOnClose', () => { updPending = false; return true; });
 h('update:openDir', () => shell.openPath(UPD_DIR()));
 // "Install when the app closes": the installer starts as the app quits (the Windows prompt appears then). If it cannot start the file stays in the update folder.
 app.on('before-quit', (e) => {
-  if (!updPending || updStarted || !updFile) return;
+  if (!updPending || updStarted || !updCandidate) return;
   e.preventDefault(); updStarted = true;
-  updater.installRetry(updFile, { openPath: (f) => shell.openPath(f) }, 1).then((r) => logLine({ t: Date.now(), update: { onCloseResult: r.ok, reason: r.reason } })).finally(() => app.quit());
+  updater.installVerified(updCandidate, { openPath: (f) => shell.openPath(f) }, 1).then(async (r) => { logLine({ t: Date.now(), update: { onCloseResult: r.ok, reason: r.reason } }); if (r.reason === 'checksum') await dialog.showMessageBox({ type: 'warning', message: /^ar/i.test(app.getLocale()) ? 'لم يبدأ التحديث لأن بصمة المثبّت غير صالحة أو لا تتطابق.' : 'The update did not start because the installer checksum is missing or does not match.' }); }).finally(() => app.quit());
 });
 h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u) || ['https://github.com/Bplus-Software', 'https://www.facebook.com/share/1Dc1WUNHUF/', 'https://youtube.com/@basem.sadoun', 'mailto:basem.sadoun@gmail.com'].includes(u)) { shell.openExternal(u); return true; } return false; });
 h('open:logs', () => shell.openPath(dataDir()));
@@ -411,28 +418,60 @@ h('health:list', (force) => cached('health', () => tools.diskHealth(), !!force))
 h('net:info', () => tools.netInfo());
 h('net:dns', (p) => tools.dnsSet(dataDir(), String(p)));
 h('net:reset', () => tools.netReset(prog));
+const fdSelected = new Map(); // local picker paths only, with a fresh view and one-shot action state
+const fdRecs = new Map();
+let fdRunning = false;
+function fdInspect(rec, p) {
+  if (!rec || fdRunning) return { ok: false, reason: rec ? 'busy' : 'protBad' };
+  const i = shred.inspect(String(p), selfDirs());
+  rec.id = i.id; rec.lockers = []; rec.eligible = i.ok;
+  const { id, ...view } = i; return view;
+}
+async function fdAction(rec, p, action, key, isCancelled) {
+  if (!rec || !rec.id) return { ok: false, reason: 'changed' };
+  if (fdRunning) return { ok: false, reason: 'busy' };
+  if (action === 'close' ? !rec.lockers.some(l => `${l.pid}:${l.started}` === key) : !rec.eligible) return { ok: false, reason: 'changed' };
+  fdRunning = true;
+  rec.eligible = false; rec.lockers = [];
+  try {
+    const d = selfDirs(); const id = rec.id;
+    const r = action === 'close' ? await shred.requestClose(p, d, id, key, isCancelled) : action === 'permanent' ? await shred.permanent(p, d, id) : await shred.trash(p, d, id);
+    rec.lockers = r.lockers || [];
+    return r;
+  } catch (_) { return { ok: false, reason: 'unconfirmed' }; }
+  finally { fdRunning = false; }
+}
 h('fd:pending', () => { const q = fdQueue; fdQueue = []; return q; });
-h('fd:pick', async (kind) => { const r = await dialog.showOpenDialog(mainWin, { properties: kind === 'dir' ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections', 'showHiddenFiles'] }); return r.canceled ? [] : r.filePaths; });
-h('fd:inspect', (p) => shred.inspect(String(p), selfDirs()));
-h('fd:trash', (p) => shred.trash(String(p), selfDirs()));
-h('fd:kill', (p) => shred.killAndDelete(String(p), selfDirs()));
+h('fd:pick', async (kind) => {
+  const r = await dialog.showOpenDialog(mainWin, { properties: kind === 'dir' ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections', 'showHiddenFiles'] });
+  const p = r.canceled ? [] : r.filePaths; p.forEach(x => { if(!fdSelected.has(x)) fdSelected.set(x, {}); }); return p;
+});
+h('fd:inspect', (p) => fdInspect(fdSelected.get(p), p));
+h('fd:trash', (p) => fdAction(fdSelected.get(p), p, 'trash'));
+h('fd:permanent', (p) => fdAction(fdSelected.get(p), p, 'permanent'));
+h('fd:closeRetry', (p, key) => fdAction(fdSelected.get(p), p, 'close', key));
 h('fd:wipe', async (p, passes) => { const r = await shred.secureWipe(String(p), +passes, (pr) => send('fd:progress', pr), selfDirs()); return r; });
 h('fd:wipeStop', () => shred.wipeStop());
 h('fd:media', (p) => shred.mediaType(String(p)));
 h('fd:ctxGet', () => shred.ctxStatus());
 h('fd:ctxSet', async (on) => { const ok = await shred.ctxSet(!!on, process.execPath, ctxLabels()); if (ok || !on) writeSettings({ ...readSettings(), fdCtx: !!on }); return ok; });
-// Small right-click window: every call is limited to the paths this window was opened with.
+// Small right-click window: paths and action state are scoped to this window.
 const fdOwn = (e, p) => { const r = fdWins.get(e.sender.id); return r && r.items.has(p) ? r : null; };
+function fdRec(e, p) {
+  const w = fdOwn(e, p); if (!w) return null;
+  if (!fdRecs.has(w.id)) fdRecs.set(w.id, new Map());
+  const m = fdRecs.get(w.id); if (!m.has(p)) m.set(p, {}); return m.get(p);
+}
 const fdh = (ch, fn) => ipcMain.handle(ch, async (e, ...a) => { try { return await fn(e, ...a); } catch (err) { return { error: String((err && err.message) || err) }; } });
 fdh('fdw:init', (e) => { const r = fdWins.get(e.sender.id); return r ? { mode: r.mode, items: [...r.items], isWin: win.isWin } : { mode: 'force', items: [] }; });
-fdh('fdw:inspect', async (e, p) => { const r = fdOwn(e, p); if (!r) return { ok: false, reason: 'protBad', path: p }; const i = await shred.inspect(String(p), selfDirs()); if (i.lockers) i.lockers.forEach((l) => r.pids.add(l.pid)); return i; });
-fdh('fdw:closeProc', async (e, pid) => { const r = fdWins.get(e.sender.id); if (!r || !r.pids.has(+pid)) return false; return shred.killProc(+pid); });
+fdh('fdw:inspect', (e, p) => fdInspect(fdRec(e, p), p));
+fdh('fdw:closeRetry', (e, p, key) => fdAction(fdOwn(e,p)?.mode === 'force' && fdRec(e,p), p, 'close', key, () => !fdOwn(e,p)));
 fdh('fdw:media', (e, p) => (fdOwn(e, p) ? shred.mediaType(String(p)) : 'unknown'));
 fdh('fdw:started', (e) => { const r = fdWins.get(e.sender.id); if (r) r.started = true; return true; });
-fdh('fdw:trash', (e, p) => (fdOwn(e, p) ? shred.trash(String(p), selfDirs()) : { ok: false, reason: 'protBad' }));
-fdh('fdw:kill', (e, p) => (fdOwn(e, p) ? shred.killAndDelete(String(p), selfDirs(), (pr) => e.sender.send('fdw:progress', pr)) : { ok: false, reason: 'protBad' }));
+fdh('fdw:trash', (e, p) => fdAction(fdOwn(e,p)?.mode === 'force' && fdRec(e,p), p, 'trash'));
+fdh('fdw:permanent', (e, p) => fdAction(fdOwn(e,p)?.mode === 'force' && fdRec(e,p), p, 'permanent'));
 fdh('fdw:wipe', (e, p, passes) => (fdOwn(e, p) ? shred.secureWipe(String(p), +passes, (pr) => e.sender.send('fdw:progress', { stage: 'delete', ...pr }), selfDirs()) : { ok: false, reason: 'protBad' }));
-fdh('fdw:stop', () => { shred.wipeStop(); shred.delStop(); vscan.stop(); return true; });
+fdh('fdw:stop', () => { shred.wipeStop(); vscan.stop(); return true; });
 // "Scan for viruses": our own local checks of the paths this window was opened with. Nothing is deleted; the user can quarantine (restorable) what the result lists.
 fdh('fdw:scan', async (e) => {
   const r = fdWins.get(e.sender.id); if (!r) return { ok: false, reason: 'protBad' };
@@ -476,7 +515,8 @@ h('wipe:running', () => tools.wipeRunning());
 
 // ---- duplicates: show groups of identical files, the user picks which copies to move to the Recycle Bin ----
 let lastDupGroups = [];
-let lastDupMode = 'quick';
+const { retainedCopy } = require('./lib/dupverify');
+let dupDeleting = false;
 h('dup:drives', () => 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter((l) => { try { return fs.existsSync(l + ':\\'); } catch (e) { return false; } }).map((l) => l + ':\\'));
 h('dup:pickFolder', async () => { const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0]; });
 h('dup:scan', async (o) => {
@@ -486,32 +526,35 @@ h('dup:scan', async (o) => {
   if (o && o.where === 'drive' && /^[A-Za-z]:\\$/.test(o.path || '') && fs.existsSync(o.path)) roots = [o.path];
   else if (o && o.where === 'folder' && typeof o.path === 'string' && path.isAbsolute(o.path) && fs.existsSync(o.path) && fs.statSync(o.path).isDirectory()) roots = [o.path];
   const r = await cleaner.scanDuplicates(t, { roots, mode, onProgress: prog });
-  lastDupGroups = r.groups; lastDupMode = mode;
+  lastDupGroups = r.groups.slice(0, 300);
   return { groups: r.groups.slice(0, 300).map((g, gi) => ({ id: gi, files: g.map((f) => ({ path: f.path, size: f.size, mtime: f.mtime })) })), total: r.groups.length, size: r.size, mode };
 });
 h('dup:delete', async (paths) => {
-  const want = new Set(paths || []); let deleted = 0, freed = 0, skipped = 0;
-  for (const g of lastDupGroups) {
-    const sel = g.filter((f) => want.has(f.path));
-    if (!sel.length) continue;
-    if (sel.length >= g.length) { skipped += sel.length; continue; }            // always keep at least one copy
-    const keep = g.find((f) => !want.has(f.path));
-    let keepHash = null;
-    for (const f of sel) {
-      try {
-        const st = fs.statSync(f.path);
-        if (cleaner.dupExcluded(f.path) && !cleaner.isInside(f.path, cleaner.allowedRoots(cleaner.buildTargets()))) { skipped++; continue; } // never system / program folders
-        if (st.size !== f.size || Math.abs(st.mtimeMs - f.mtime) > 1) { skipped++; continue; } // changed since the scan
-        if (lastDupMode === 'quick') { // quick scan compares size + start + end, so confirm the whole file before anything is removed
-          if (!keepHash) keepHash = await cleaner.hashFile(keep.path, false);
-          if ((await cleaner.hashFile(f.path, false)) !== keepHash) { skipped++; continue; }
-        }
-        await shell.trashItem(f.path); deleted++; freed += f.size; logLine({ t: Date.now(), dup: f.path, size: f.size });
-      } catch (e) { skipped++; }
+  if (dupDeleting) return { error: 'Duplicate check already running' };
+  dupDeleting = true;
+  const groups = lastDupGroups; lastDupGroups = [];
+  const want = new Set(Array.isArray(paths) ? paths : []);
+  let deleted = 0, freed = 0, skipped = 0, unverified = 0;
+  try {
+    for (const g of groups) {
+      const selected = g.filter(f => want.has(f.path));
+      const retained = g.filter(f => !want.has(f.path));
+      for (const f of selected) {
+        try {
+          const extra = selfDirs();
+          const i = shred.inspect(f.path, extra);
+          if (!i.ok || i.isDir || cleaner.dupExcluded(f.path)) { skipped++; continue; }
+          let exact = false;
+          for (const k of retained) { if (await retainedCopy(f, k)) { exact = true; break; } }
+          if (!exact) { skipped++; unverified++; continue; }
+          const moved = await shred.trash(f.path, extra, i.id);
+          if (!moved.ok) { skipped++; continue; }
+          deleted++; freed += f.size; logLine({ t: Date.now(), dup: f.path, size: f.size });
+        } catch (_) { skipped++; }
+      }
     }
-  }
-  lastDupGroups = [];
-  return { deleted, freed, skipped };
+  } finally { dupDeleting = false; }
+  return { deleted, freed, skipped, unverified };
 });
 
 // ---- warm the tool lists in the background so the pages open instantly ----

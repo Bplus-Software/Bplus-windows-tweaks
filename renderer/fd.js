@@ -22,38 +22,40 @@ async function look(it) {
 }
 async function lookAll(list) { await Promise.all(list.map(look)); if (S.phase === 'look') S.phase = 'confirm'; draw(); }
 const valid = () => S.items.filter((i) => i.info && i.info.ok && !i.ok);
-const needsPerm = (i) => !!(i.info && ((i.info.lockers && i.info.lockers.length) || !i.info.fixed));
 
 function pathCard(it, extra) { return H('div', { class: 'fdc' }, H('bdi', { class: 'fp' }, it.path), ...extra); }
 function confirmView() {
   const one = S.items.length === 1;
+  if (S.mode === 'force') {
+    $title.textContent = T(one ? 'fdChooseOne' : 'fdChooseMany');
+    const io = async (action, ...args) => {
+      if (action !== 'inspect') await bridge.invoke('fdw:started');
+      return bridge.invoke('fdw:' + action, ...args);
+    };
+    $body.replaceChildren(...S.items.map(it => pathCard(it, [
+      it.info?.ok ? H('p', { class: 'muted' }, it.info.isDir ? T('fdFolder').replace('{n}', it.info.files) + (it.info.more ? '+' : '') : T('fdFile')) : null,
+      ...forceControls(H, T, it, io, draw)
+    ])));
+    $btns.replaceChildren(H('button', { class: 'sec', onclick: closeWin }, T('fdw_cancel')));
+    return;
+  }
   $title.textContent = T(S.mode === 'wipe' ? (one ? 'fdw_wOne' : 'fdw_wMany') : (one ? 'fdw_qOne' : 'fdw_qMany'));
   const cards = S.items.map((it) => {
     const i = it.info; const k = [];
-    if (!i.ok) k.push(H('p', { class: 'bd' }, T('fd_' + i.reason)));
+    if (!i || !i.ok) k.push(H('p', { class: 'bd' }, T('fd_' + (i?.reason || 'unconfirmed'))));
     else {
       k.push(H('p', { class: 'muted' }, i.isDir ? T('fdFolder').replace('{n}', i.files) + (i.more ? '+' : '') : T('fdFile') + (i.size != null ? ' (\u2066' + fmtSize(i.size) + '\u2069)' : '')));
-      if (S.mode === 'force') {
-        if (i.lockers && i.lockers.length) {
-          k.push(H('p', { class: 'wr' }, T('fdLocked')));
-          for (const l of i.lockers) k.push(H('div', { class: 'lk' }, H('div', { class: 'n' }, H('b', {}, l.name || l.proc || '?'), H('span', {}, (l.proc ? l.proc + '.exe  ' : '') + 'PID ' + l.pid)),
-            l.system ? H('span', { class: 'muted' }, T('fdw_system')) : H('button', { class: 'sec', onclick: async () => { await bridge.invoke('fdw:closeProc', l.pid); await look(it); draw(); } }, T('fdw_closeProc'))));
-          if (i.lockers.some((l) => !l.system)) k.push(H('p', { class: 'muted' }, T('fdw_closeWarn')));
-          if (i.lockers.some((l) => l.system)) k.push(H('p', { class: 'muted' }, T('fdw_sysNote')));
-        } else k.push(H('p', { class: 'muted' }, i.fixed ? T('fdFlowTrash') : T('fdNotFixed')));
-      } else {
         k.push(H('div', { class: 'row' }, H('span', { class: 'muted' }, T('fdDiskType') + ': '), H('b', {}, it.media === 'SSD' ? 'SSD' : it.media === 'HDD' ? 'HDD' : T('fdUnknown'))));
         if (it.media !== 'HDD') k.push(H('div', { class: 'banner' }, T(it.media === 'SSD' ? 'fdSsdWarn' : 'fdUnkWarn')));
       }
-    }
     if (it.msg) k.push(H('p', { class: it.ok ? 'ok' : 'wr' }, it.msg));
     return pathCard(it, k);
   });
   const extra = [];
   if (S.mode === 'wipe') extra.push(H('div', { class: 'row', style: 'margin-bottom:10px' }, H('span', { class: 'muted' }, T('fdPasses')), [1, 3].map((n) => H('button', { class: S.passes === n ? '' : 'sec', onclick: () => { S.passes = n; draw(); } }, String(n)))), H('p', { class: 'muted', style: 'font-size:12px' }, T('fdWipeCant')));
   $body.replaceChildren(...cards, ...extra);
-  const v = valid(); const perm = S.mode === 'wipe' || v.some(needsPerm);
-  const go = H('button', { class: perm ? 'danger' : '', disabled: v.length ? null : 'disabled', onclick: run }, S.mode === 'wipe' ? T('fdWipeBtn') : v.some(needsPerm) ? T('fdKillDelete') : T('fdw_delete'));
+  const v = valid();
+  const go = H('button', { class: 'danger', disabled: v.length ? null : 'disabled', onclick: run }, T('fdWipeBtn'));
   $btns.replaceChildren(go, H('button', { class: 'sec', onclick: closeWin }, T('fdw_cancel')));
 }
 
@@ -112,15 +114,12 @@ async function run() {
     if (p.stage === 'delete' && it.stages) it.stages = [['fdw_stClose', 'done'], ['fdw_stDelete', p.pct >= 1 ? 'done' : 'run']];
     progressView();
   });
-  const todo = valid(); const perm = todo.map(needsPerm); let again = false;
-  for (const [n, it] of todo.entries()) {
-    S.cur = it; it.pct = 0; it.cnt = null; it.msg = null; it.stages = null; it.how = null;
-    let r;
-    if (S.mode === 'wipe') { it.stages = [['fdw_stDelete', 'run']]; progressView(); r = await bridge.invoke('fdw:wipe', it.path, S.passes); }
-    else if (perm[n]) { it.stages = (it.info.lockers || []).length ? [['fdw_stClose', 'run'], ['fdw_stDelete', 'wait']] : [['fdw_stDelete', 'run']]; progressView(); r = await bridge.invoke('fdw:kill', it.path); }
-    else { it.how = 'trash'; it.stages = [['fdw_stTrash', 'run']]; progressView(); r = await bridge.invoke('fdw:trash', it.path); }
-    if (r && r.ok) { it.ok = true; it.msg = S.mode === 'wipe' ? T('fdWiped').replace('{n}', r.files) : r.how === 'reboot' ? T('fdReboot') : r.how === 'trash' ? T('fdTrashed') : T('fdDeleted'); }
-    else if (r && r.reason === 'locked') { it.msg = T('fd_locked'); again = true; }
+  const todo = valid();
+  for (const it of todo) {
+    S.cur = it; it.pct = 0; it.cnt = null; it.msg = null; it.how = null;
+    it.stages = [['fdw_stDelete', 'run']]; progressView();
+    const r = await bridge.invoke('fdw:wipe', it.path, S.passes);
+    if (r && r.ok) { it.ok = true; it.msg = T('fdWiped').replace('{n}', r.files); }
     else if (r && r.reason === 'stopped') it.msg = S.mode === 'wipe' ? T('fdWipeStopped') : T('fd_stopped');
     else if (r && r.reason === 'partial') it.msg = T('fd_partial').replace('{n}', r.failedCount || (r.failed || []).length);
     else it.msg = T('fd_' + ((r && r.reason) || 'stuck'));
@@ -128,7 +127,6 @@ async function run() {
     if (r && r.reason === 'stopped') break;
   }
   off(); S.cur = null;
-  if (again) { for (const it of S.items) if (!it.ok && it.msg === T('fd_locked')) await look(it); S.phase = 'confirm'; draw(); return; }
   S.phase = 'result'; draw();
 }
 

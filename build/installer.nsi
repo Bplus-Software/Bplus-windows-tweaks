@@ -27,6 +27,7 @@ VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APPNAME} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" "${PUBLISHER}"
 
 Function .onInit
   SetRegView 64
@@ -44,20 +45,29 @@ Section "Install"
   ${If} $R8 != "Tweaks"
     StrCpy $INSTDIR "$PROGRAMFILES64\Bplus Software\B+ Windows Tweaks"
   ${EndIf}
-  ; Recovery from an interrupted earlier install: the old program was moved aside but the new one never took its place.
-  ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
-  ${AndIf} ${FileExists} "$INSTDIR.old\${EXE}"
-    RMDir /r "$INSTDIR"
+  ; Preserve an unresolved previous version. Never remove the current target to force a recovery rename.
+  ${If} ${FileExists} "$INSTDIR.old"
+    ${If} ${FileExists} "$INSTDIR"
+      Goto recovery_unconfirmed
+    ${EndIf}
+    ${IfNot} ${FileExists} "$INSTDIR.old\${EXE}"
+      Goto recovery_unconfirmed
+    ${EndIf}
+    ClearErrors
     Rename "$INSTDIR.old" "$INSTDIR"
+    IfErrors recovery_unconfirmed 0
+    ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+      Goto recovery_unconfirmed
+    ${EndIf}
+    ${IfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+      Goto recovery_unconfirmed
+    ${EndIf}
   ${EndIf}
-  ; right-click entries of versions before 0.3.4 (one per action) are removed on install/upgrade; the app writes the single "B+ Windows Tweaks" menu on its first start
-  DeleteRegKey HKCU "Software\Classes\*\shell\BplusForceDelete"
-  DeleteRegKey HKCU "Software\Classes\*\shell\BplusSecureWipe"
-  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusForceDelete"
-  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusSecureWipe"
-  ; STEP 1: unpack the new version next to the old one. The old program is not touched, so an interrupted or failed unpack leaves it working.
+  ; Unpack beside the live install. The recovery directory is never purged here.
   RMDir /r "$INSTDIR.new"
-  RMDir /r "$INSTDIR.old"
+  ${If} ${FileExists} "$INSTDIR.new"
+    Goto unpack_failed
+  ${EndIf}
   CreateDirectory "$INSTDIR.new"
   SetOutPath "$INSTDIR.new"
   ClearErrors
@@ -66,36 +76,79 @@ Section "Install"
   ${IfNot} ${FileExists} "$INSTDIR.new\${EXE}"
     Goto unpack_failed
   ${EndIf}
+  ${IfNot} ${FileExists} "$INSTDIR.new\resources\app.asar"
+    Goto unpack_failed
+  ${EndIf}
   WriteUninstaller "$INSTDIR.new\Uninstall.exe"
   IfErrors unpack_failed 0
-  ; STEP 2: only now close the app and swap the folders (two quick renames). If the swap fails, the old folder is put back.
-  nsExec::Exec 'taskkill /F /IM "${EXE}"'
-  Sleep 800
+  ; Do not close an arbitrary window or kill by image name. Old updater clients exit after launch; wait briefly before the swap.
+  Sleep 2200
   SetOutPath "$TEMP"
+  StrCpy $R7 0
   ClearErrors
   ${If} ${FileExists} "$INSTDIR"
+    ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+      Goto swap_failed
+    ${EndIf}
     Rename "$INSTDIR" "$INSTDIR.old"
     IfErrors swap_failed 0
+    StrCpy $R7 1
   ${EndIf}
+  ClearErrors
   Rename "$INSTDIR.new" "$INSTDIR"
   IfErrors swap_back 0
-  ; STEP 3: the new version is in place; the old copy can go (user data lives in %APPDATA%)
-  RMDir /r "$INSTDIR.old"
+  ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+    Goto recovery_unconfirmed
+  ${EndIf}
+  ${IfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+    Goto recovery_unconfirmed
+  ${EndIf}
   Goto swap_done
   swap_back:
-    ${If} ${FileExists} "$INSTDIR.old"
-      Rename "$INSTDIR.old" "$INSTDIR"
+    StrCmp $R7 1 0 swap_failed
+    ClearErrors
+    Rename "$INSTDIR.old" "$INSTDIR"
+    IfErrors recovery_unconfirmed 0
+    ${IfNot} ${FileExists} "$INSTDIR\${EXE}"
+      Goto recovery_unconfirmed
     ${EndIf}
-  swap_failed:
+    ${IfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+      Goto recovery_unconfirmed
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR.old"
+      Goto recovery_unconfirmed
+    ${EndIf}
     RMDir /r "$INSTDIR.new"
-    MessageBox MB_OK|MB_ICONSTOP "Could not replace the old version (a file is in use). Nothing was changed. Close the program and try again." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "The upgrade did not complete. The previous installation folder was restored. Close Tweaks before trying again." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  recovery_unconfirmed:
+    SetOutPath "$TEMP"
+    MessageBox MB_OK|MB_ICONSTOP "The upgrade stopped because Setup could not confirm recovery. Any existing recovery copy has been kept. Do not remove it or retry until recovery is checked." /SD IDOK
+    SetErrorLevel 1
+    Abort
+  swap_failed:
+    SetOutPath "$TEMP"
+    RMDir /r "$INSTDIR.new"
+    MessageBox MB_OK|MB_ICONSTOP "Setup could not replace the installation folder. Close Tweaks before trying again." /SD IDOK
+    SetErrorLevel 1
     Abort
   unpack_failed:
     SetOutPath "$TEMP"
     RMDir /r "$INSTDIR.new"
-    MessageBox MB_OK|MB_ICONSTOP "The files could not be unpacked (check the free disk space). The old version was not changed." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "The new files could not be prepared. Setup stopped before replacing the previous installation." /SD IDOK
+    SetErrorLevel 1
     Abort
   swap_done:
+  ; The candidate payload is verified in place. Only now retire the rollback folder.
+  ${If} $R7 == 1
+    RMDir /r "$INSTDIR.old"
+  ${EndIf}
+  ; Clean old right-click registrations only after the candidate is in place.
+  DeleteRegKey HKCU "Software\Classes\*\shell\BplusForceDelete"
+  DeleteRegKey HKCU "Software\Classes\*\shell\BplusSecureWipe"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusForceDelete"
+  DeleteRegKey HKCU "Software\Classes\Directory\shell\BplusSecureWipe"
   SetOutPath "$INSTDIR"
   CreateDirectory "$SMPROGRAMS\Bplus Software"
   CreateShortCut "$SMPROGRAMS\Bplus Software\${APPNAME}.lnk" "$INSTDIR\${EXE}"

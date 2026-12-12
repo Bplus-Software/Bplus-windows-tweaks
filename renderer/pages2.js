@@ -103,7 +103,7 @@ async function duplicatesPage(m) {
       const paths = all.filter((f) => del[f.path]).map((f) => f.path);
       if (!(await confirmBox(T('dupConfirm') + ' (' + paths.length + ')', [T('trashNote')]))) return;
       const x = await runJob(T('dupMove'), () => call('dup:delete', paths));
-      if (x) toast(x.error || (T('cleanedDone') + ': ' + fmt(x.freed) + ', ' + x.deleted + ' ' + T('files') + (x.skipped ? ', ' + x.skipped + ' ' + T('skipped') : '')), 9000);
+      if (x) toast(x.error || (T('cleanedDone') + ': ' + fmt(x.freed) + ', ' + x.deleted + ' ' + T('files') + (x.skipped ? ', ' + x.skipped + ' ' + T('skipped') : '') + (x.unverified ? ' | ' + T('dupNotVerified').replace('{n}',x.unverified) : '')), 10000);
       go2();
     } }, T('dupMove'));
     const upd = () => { const sel = all.filter((f) => del[f.path]); lab.textContent = T('selected') + ': ' + sel.length + '  |  ' + fmt(sel.reduce((a, f) => a + f.size, 0)); btn.disabled = !sel.length; };
@@ -115,7 +115,7 @@ async function duplicatesPage(m) {
           if (g.files.every((x) => del[x.path])) { del[f.path] = false; e.target.checked = false; toast(T('dupKeepOne')); }
           upd();
         } }), h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path + '  |  ' + new Date(f.mtime).toLocaleDateString())))))),
-      (r.mode === 'quick' ? h('p', { class: 'muted', style: 'font-size:12px' }, T('dupQuickVerify')) : null), h('div', { class: 'row' }, btn, lab, h('button', { class: 'sec', onclick: go2 }, T('scan'))));
+      h('p', { class: 'muted', style: 'font-size:12px' }, T('dupQuickVerify')), h('div', { class: 'row' }, btn, lab, h('button', { class: 'sec', onclick: go2 }, T('scan'))));
     upd();
   }
   box.replaceChildren(h('button', { onclick: go2 }, T('findDupes')));
@@ -312,9 +312,9 @@ function wipeSection(m) {
   const b = h('button', { class: 'sec', onclick: async () => {
     if (running) { await call('wipe:stop'); running = false; b.textContent = T('wipeStart'); st.textContent = ''; return; }
     if (!(await confirmBox(T('wipeConfirm')))) return;
-    if (await call('wipe:start', 'C')) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); }
+    if ((await call('wipe:start', 'C')) === true) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); } else st.textContent = T('failed');
   } }, T('wipeStart'));
-  window.api.on('wipe:done', () => { running = false; b.textContent = T('wipeStart'); st.textContent = T('wipeDone'); });
+  window.api.on('wipe:done', (code) => { running = false; b.textContent = T('wipeStart'); st.textContent = T(code === 0 || code === null ? 'wipeDone' : 'failed'); });
   call('wipe:running').then((r) => { if (r === true) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); } });
   m.append(h('h1', { style: 'margin-top:26px;font-size:18px' }, T('wipeTitle')), h('p', { class: 'sub' }, T('wipeSub')), h('div', { class: 'row' }, b, st));
 }
@@ -439,8 +439,8 @@ async function msAppsPage(m) {
     const notes = [ids.length ? T('msConfirmEdge') : null, apps.length ? T('msConfirmApps') + ': ' + apps.map((a) => a.name).join(', ') : null, T('msNoUninstall')].filter(Boolean);
     if (!(await confirmBox(T('msApply') + '?', notes))) return;
     goBtn.disabled = true; let bad = 0;
-    if (ids.length) { const x = await runJob(T('msEdgeTitle'), () => call('ms:edge', ids)); bad += (x || []).filter((y) => !y.ok).length; }
-    if (apps.length) { const x = await runJob(T('msAppsTitle'), () => call('ms:remove', apps.map((a) => a.id))); bad += (x || []).filter((y) => !y.ok).length; }
+    if (ids.length) { const x = await runJob(T('msEdgeTitle'), () => call('ms:edge', ids)); bad += Array.isArray(x) && x.length === ids.length ? x.filter(y => !y.ok).length : ids.length; }
+    if (apps.length) { const x = await runJob(T('msAppsTitle'), () => call('ms:remove', apps.map((a) => a.id))); bad += Array.isArray(x) && x.length === apps.length ? x.filter(y => !y.ok).length : apps.length; }
     msg.textContent = bad ? bad + ' ' + T('msFailed') : T('msDone');
     state.dash = null; setTimeout(() => go('msapps'), 1800);
   } }, T('msApply'));

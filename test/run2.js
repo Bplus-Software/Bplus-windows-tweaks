@@ -149,7 +149,17 @@ const body = (buf) => ({ ok: true, status: 200, headers: { get: () => String(buf
     const a = await o2.undoAll(d); assert.strictEqual(a.ok, false); assert.strictEqual(o2.readUndo(d).length, 1); ok('undo: a failed step is reported and its record is kept'); }
   // ---- 0.3.8: review fixes ----
   { const ms = require('../lib/msapps'); assert.ok(!ms.APPS.some(([n]) => /StickyNotes|OneNote/.test(n)), 'apps with possible local-only notes must not be offered'); ok('msapps: Sticky Notes and OneNote are not on the uninstall list'); }
-  { const nsi = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsi'), 'utf8'); const iUnpack = nsi.indexOf('File /r'), iKill = nsi.indexOf('taskkill'), iOld = nsi.indexOf('RMDir /r "$INSTDIR"\n  SetOutPath'); assert.ok(iUnpack > 0 && iKill > iUnpack, 'old program must stay until the new files are unpacked'); assert.ok(nsi.includes('Rename "$INSTDIR" "$INSTDIR.old"') && nsi.includes('Rename "$INSTDIR.new" "$INSTDIR"') && nsi.includes('Rename "$INSTDIR.old" "$INSTDIR"'), 'swap and rollback'); assert.ok(!/SetOutPath "\$INSTDIR"\s*\n\s*File/.test(nsi), 'no direct extraction over the old folder'); assert.ok(nsi.includes('"Tweaks"'), 'install folder guard'); ok('installer: unpack beside, swap, roll back, guard (text check)'); }
+  {
+    const nsi = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsi'), 'utf8');
+    const install = nsi.slice(nsi.indexOf('Section "Install"'), nsi.indexOf('Section "Uninstall"'));
+    const swap = install.slice(install.indexOf('File /r'), install.indexOf('swap_done:'));
+    assert.ok(install.indexOf('File /r') < install.indexOf('Rename "$INSTDIR" "$INSTDIR.old"'));
+    assert.ok(install.includes('Rename "$INSTDIR.old" "$INSTDIR"') && swap.includes('Rename "$INSTDIR.new" "$INSTDIR"'));
+    assert.ok(!install.slice(0,install.indexOf('swap_done:')).includes('RMDir /r "$INSTDIR.old"'));
+    assert.match(swap, /Rename "\$INSTDIR.old" "\$INSTDIR"\s+IfErrors recovery_unconfirmed/);
+    assert.ok(!install.includes('Nothing was changed') && !install.includes('taskkill') && install.includes('"Tweaks"'));
+    ok('installer: unpack beside, preserve rollback, report unverified recovery (source checks)');
+  }
   { const nd = require('../lib/netdiag'); const base = { adapter: { up: true, dns: [], wifi: null, proxy: false, vpn: false }, gw: { stats: { loss: 100, avg: null }, unread: true }, net: { stats: { loss: 0, avg: 20 } }, dns: [], ping: 20, speed: { down: 50 } }; const j = nd.judge(base); assert.ok(!j.findings.some((f) => f.k === 'router'), 'an unread router ping is not reported as a router fault'); assert.ok(!j.rec.reset); ok('netdiag: an unread ping never becomes a "reset the network" advice'); }
   { const gd = require('../lib/guard'); const dd = path.join(root, 'q1'); fs.mkdirSync(path.join(dd, 'quarantine'), { recursive: true }); const orig = path.join(root, 'q1-orig', 'a.txt'); fs.mkdirSync(path.dirname(orig), { recursive: true });
     fs.writeFileSync(path.join(dd, 'quarantine', 'x_0.bin'), 'A'); fs.writeFileSync(path.join(dd, 'quarantine', 'x_1.bin'), 'B'); const orig2 = path.join(root, 'q1-orig', 'b.txt');

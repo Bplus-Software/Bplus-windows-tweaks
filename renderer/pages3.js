@@ -34,7 +34,7 @@ async function guardPage(m) {
     const l = (await call('guard:qlist')) || [];
     qbox.replaceChildren(h('h3', { style: 'margin-top:18px' }, T('gQuarTitle')), ...(l.length ? [h('div', { class: 'list' }, l.map((e) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, e.label || e.file), h('span', { style: 'direction:ltr;unicode-bidi:isolate;word-break:break-all' }, e.file || '')),
       h('button', { class: 'sec', onclick: async () => { const r = await call('guard:restore', e.id); toast(r && r.ok ? T('gRestored') : T('gRestoreFail')); loadQ(); } }, T('gRestore')),
-      h('button', { class: 'sec', onclick: async () => { if (!(await confirmBox(T('gDelConfirm')))) return; await call('guard:qdelete', e.id); loadQ(); } }, T('gDelete')))))] : [h('p', { class: 'muted' }, T('gQuarEmpty'))]));
+      h('button', { class: 'sec', onclick: async () => { if (!(await confirmBox(T('gDelConfirm')))) return; const r = await call('guard:qdelete', e.id); if (!r?.ok) toast(T('failed')); loadQ(); } }, T('gDelete')))))] : [h('p', { class: 'muted' }, T('gQuarEmpty'))]));
   }
   const steps = ['defender', 'autorun'];
   const go = h('button', { onclick: async () => {
@@ -76,24 +76,13 @@ async function forcedelPage(m) {
   function card(it) {
     const i = it.info; const kids = [h('div', { class: 'row' }, h('b', { style: 'direction:ltr;unicode-bidi:isolate;word-break:break-all' }, it.path), h('span', { class: 'tag ' + (it.mode === 'wipe' ? 'admin' : 'review') }, T('fdMode_' + it.mode)))];
     if (!i) kids.push(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
+    else if (it.mode === 'force') {
+      if (i.ok) kids.push(h('p', { class: 'muted' }, i.isDir ? T('fdFolder').replace('{n}', i.files) + (i.more ? '+' : '') : T('fdFile') + (i.size != null ? ' (' + fmt(i.size) + ')' : '')));
+      kids.push(...forceControls(h, T, it, (action, ...args) => call('fd:' + action, ...args), draw));
+    }
     else if (!i.ok) kids.push(h('p', { class: 'bd' }, why(i.reason)));
     else {
       kids.push(h('p', { class: 'muted' }, i.isDir ? T('fdFolder').replace('{n}', i.files) + (i.more ? '+' : '') : T('fdFile') + (i.size != null ? ' (' + fmt(i.size) + ')' : '')));
-      if (it.mode === 'force') {
-        if (i.lockers && i.lockers.length) kids.push(h('p', { class: 'wr' }, T('fdLocked')), h('div', { class: 'list' }, i.lockers.map((l) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, l.name || '?'), h('span', {}, 'PID ' + l.pid))))));
-        else kids.push(h('p', { class: 'muted' }, i.fixed ? T('fdFlowTrash') : T('fdNotFixed')));
-        const perm = (i.lockers && i.lockers.length) || !i.fixed;
-        kids.push(h('div', { class: 'row' }, h('button', { class: perm ? 'danger' : '', disabled: it.busy, onclick: async () => {
-          if (perm) { if (!(await confirmBox(T('fdPermConfirm'), (i.lockers || []).map((l) => l.name)))) return; }
-          it.busy = true; draw();
-          let r = perm ? await call('fd:kill', it.path) : await call('fd:trash', it.path);
-          it.busy = false;
-          if (r && r.ok) { it.done = true; it.msg = r.how === 'reboot' ? T('fdReboot') : r.how === 'trash' ? T('fdTrashed') : T('fdDeleted'); }
-          else if (r && r.reason === 'locked') { it.msg = T('fd_locked'); await look(it); return; }
-          else it.msg = why((r && r.reason) || 'stuck');
-          draw();
-        } }, perm ? T('fdKillDelete') : T('fdToTrash'))));
-      } else {
         const ssd = it.media !== 'HDD';
         kids.push(h('p', { class: 'muted' }, T('fdWipeNote')), h('div', { class: 'row' }, h('span', { class: 'muted' }, T('fdDiskType') + ': '), h('b', {}, it.media === 'SSD' ? 'SSD' : it.media === 'HDD' ? 'HDD' : T('fdUnknown'))),
           ssd ? h('div', { class: 'banner' }, T(it.media === 'SSD' ? 'fdSsdWarn' : 'fdUnkWarn')) : null,
@@ -111,7 +100,6 @@ async function forcedelPage(m) {
           else it.msg = why((r && r.reason) || 'stuck');
           draw();
         } }, T('fdWipeBtn'))));
-      }
     }
     if (it.msg) kids.push(h('p', { class: it.done ? 'ok' : 'wr' }, (it.done ? '\u2713 ' : '') + it.msg));
     kids.push(h('div', { class: 'row' }, h('button', { class: 'sec', disabled: it.busy, onclick: () => { fd.items = fd.items.filter((x) => x !== it); draw(); } }, T('fdRemove'))));

@@ -97,14 +97,14 @@ setTimeout(() => finish('TIMEOUT'), 40000); errors.push = ((o) => (...a) => { co
     if (!/eicar/i.test(txt)) errors.push('scan result does not list the EICAR file'); if (/fine\.txt/.test(txt)) errors.push('clean file listed as suspicious'); if (btns.length < 2) errors.push('scan: no quarantine button');
     return finish(JSON.stringify({ btns, text: txt.slice(0, 400) }));
   }
-  const t1 = await wc.executeJavaScript("document.getElementById('fdTitle').textContent");
-  const b1 = await wc.executeJavaScript("[...document.querySelectorAll('#fdBtns button')].map(b=>b.textContent)");
-  const h1 = wins[0].getContentSize()[1];
-  await wc.executeJavaScript("document.querySelector('#fdBtns button').click()"); await sleep(2500);
-  const t2 = await wc.executeJavaScript("document.getElementById('fdTitle').textContent");
-  const b2 = await wc.executeJavaScript("[...document.querySelectorAll('#fdBtns button')].map(b=>b.textContent)");
-  const open = BrowserWindow.getAllWindows().length;
-  if (fs.existsSync(target)) errors.push('file was not deleted');
-  if (open !== 1) errors.push('window closed by itself or extra window: ' + open);
-  finish(JSON.stringify({ t1, b1, h1, t2, b2, open, deleted: !fs.existsSync(target) }));
+  const click = label => wc.executeJavaScript(`[...document.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+  await click('Permanent delete options');
+  const confirm = await wc.executeJavaScript("document.body.innerText");
+  if (!/can’t be undone/.test(confirm) || !fs.existsSync(target)) errors.push('separate confirmation failed or changed fixture');
+  await wc.executeJavaScript("[...document.querySelectorAll('#fdBody button')].find(b => b.textContent === 'Cancel').click()");
+  await click('Move to the Recycle Bin'); await sleep(750);
+  const after = await wc.executeJavaScript("document.body.innerText");
+  if (!fs.existsSync(target) || !/didn’t confirm|did not confirm/.test(after) || /in use|Delete permanently/.test(after)) errors.push('Linux fail-closed state incorrect');
+  if (process.env.SMOKE_SHOT) fs.writeFileSync(process.env.SMOKE_SHOT, (await wc.capturePage()).toPNG());
+  finish('force delete confirmation did not act; non-Windows recycle failed closed');
 })();

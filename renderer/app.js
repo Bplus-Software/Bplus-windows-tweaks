@@ -58,7 +58,7 @@ function pioSettings() {
   draw(); return box;
 }
 // Engine messages come from the main process in English; show them in the UI language.
-const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mBadLetter'], [/^Could not free memory$/, 'mRamFail'], [/^Could not read the drive status.*$/, 'mReadFail'], [/^Already running$/, 'mRunning'], [/^Scheduled for the next restart$/, 'badScheduled'], [/^DNS cache flushed$/, 'mDns'], [/^Windows finished \(exit 0\)$/, 'mWinOk'], [/^Windows reported an error \(exit (\d+)\)$/, 'mWinErr'], [/^Creating a restore point\.\.\.$/, 'mRestorePt'], [/^Scanning folders: (\d+) files$/, 'mScan'], [/^1\/3 Flushing DNS cache$/, 'mNet1'], [/^2\/3 Resetting Winsock$/, 'mNet2'], [/^3\/3 Resetting TCP\/IP$/, 'mNet3'], [/^Signature check failed$/, 'pioSigFail'], [/^Cancelled or needs administrator$/, 'pioCancel'], [/^Installation did not complete$/, 'pioIncomplete'], [/^Uninstaller not found$/, 'pioNoUn'], [/^Checksum mismatch, file removed$/, 'pioHash'], [/^Download failed: .*$/, 'pioDl'], [/^Done$/, 'mDone'], [/^Measuring fragmentation\.\.\.$/, 'mMeasure'], [/^Starting\.\.\.?.*$/, 'jobStarting']];
+const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mBadLetter'], [/^Could not free memory$/, 'mRamFail'], [/^Could not read the drive status.*$/, 'mReadFail'], [/^Already running$/, 'mRunning'], [/^Scheduled for the next restart$/, 'badScheduled'], [/^Could not schedule the disk check$/, 'failed'], [/^DNS cache flushed$/, 'mDns'], [/^Windows finished \(exit 0\)$/, 'mWinOk'], [/^Windows reported an error \(exit (\d+)\)$/, 'mWinErr'], [/^Creating a restore point\.\.\.$/, 'mRestorePt'], [/^Scanning folders: (\d+) files$/, 'mScan'], [/^1\/3 Flushing DNS cache$/, 'mNet1'], [/^2\/3 Resetting Winsock$/, 'mNet2'], [/^3\/3 Resetting TCP\/IP$/, 'mNet3'], [/^Signature check failed$/, 'pioSigFail'], [/^Cancelled or needs administrator$/, 'pioCancel'], [/^Installation did not complete$/, 'pioIncomplete'], [/^Uninstaller not found$/, 'pioNoUn'], [/^Checksum mismatch, file removed$/, 'pioHash'], [/^Download failed: .*$/, 'pioDl'], [/^Done$/, 'mDone'], [/^Measuring fragmentation\.\.\.$/, 'mMeasure'], [/^Starting\.\.\.?.*$/, 'jobStarting']];
 function M(s) { if (typeof s !== 'string') return s; for (const [re, k] of MSG) { const m = s.match(re); if (m) return T(k).replace('{n}', m[1] || ''); } return s; }
 function tmsg(r) { if (r && typeof r === 'object') { if (Array.isArray(r)) r.forEach(tmsg); else if (typeof r.msg === 'string') r.msg = M(r.msg); } return r; }
 const call = (ch, ...a) => (window.__mock ? Promise.resolve(window.__mock(ch, ...a)) : window.api.invoke(ch, ...a).then(tmsg)); // __mock exists only in the smoke test
@@ -397,7 +397,7 @@ async function apps(m) {
         if (!(await confirmBox(T('lo_confirm').replace('{n}', ids.length)))) return;
         card.replaceChildren(h('h3', {}, name), h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ' + T('lo_removing')));
         const x = await call('lo:clean', ids);
-        if (x.error) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, x.error), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
+        if (x.error) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, x.error === 'restorePointRequired' ? T('lo_rpRequired') : x.error), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
         const adminFail = (x.results || []).some((y) => !y.ok && y.reason === 'admin');
         card.replaceChildren(h('h3', { class: 'ok' }, T('lo_removed').replace('{n}', x.done)), x.failed ? h('p', { class: 'wr' }, T('lo_failed').replace('{n}', x.failed) + (adminFail ? ' ' + T('lo_needAdmin') : '')) : null,
           h('p', { class: 'muted' }, (x.restorePoint ? T('lo_rp') + ' ' : T('lo_noRp') + ' ') + T('lo_undoNote')),
@@ -441,7 +441,7 @@ async function apps(m) {
       return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  '))),
         h('span', { class: 'sz' }, a.sizeKB ? fmt(a.sizeKB * 1024) : ''),
         wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
-          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?')) { await call('apps:uninstall', a.id); state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
+          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?')) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T('failed')); return; } state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
     }));
     if (!f.length) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
   }
@@ -465,7 +465,7 @@ async function disk(m) {
     const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ' + fmt(shown.reduce((x, f) => x + f.size, 0)));
     out.replaceChildren(tot, ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
       h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
-      h('button', { class: 'danger', onclick: async (e) => { if (await confirmBox(T('toBin') + '?', [f.path])) { const ok = await call('disk:trash', f.path); if (ok === true) e.target.closest('.item').remove(); else toast(T('failed')); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
+      h('button', { class: 'danger', onclick: async (e) => { const target = e.currentTarget; if (await confirmBox(T('toBin') + '?', [f.path])) { const ok = await call('disk:trash', f.path); if (ok === true) target.closest('.item')?.remove(); else toast(T('failed')); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
   }
   let bigKind = '';
   const kindSel = h('select', { onchange: (e) => { bigKind = e.target.value; go2(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v }, t)));
@@ -507,6 +507,7 @@ async function settings(m) {
   const upd = h('div', {}); let rel = null;
   const rows = (n) => h('div', { class: 'u-steps' }, ...n);
   function errorPanel(x) {
+    if (x.error === 'checksum') { upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, T('u_checksum')), h('div', { class: 'row' }, h('button', { onclick: () => check(false) }, T('checkNow'))))); return; }
     const why = x.error === 'cancelled' ? T('u_cancelled') : x.error === 'blocked' ? T('u_blocked') : x.error === 'download' ? T('u_dlFail') : x.error === 'noFile' ? T('u_noFile') : T('u_failGeneric');
     const again = x.error === 'download' || x.error === 'noRelease' ? () => doInstall('now') : async () => finish(await call('update:installFile'));
     upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, why),
@@ -520,6 +521,7 @@ async function settings(m) {
     if (x && x.error) { stat.textContent = ''; errorPanel(x); return; }
     if (x && x.downloaded) { stat.textContent = T('u_downloaded'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { onclick: async () => finish(await call('update:installFile')) }, T('u_installNow')), h('button', { class: 'sec', onclick: () => call('update:openDir') }, T('u_openFolder')))); return; }
     if (x && x.onClose) { stat.textContent = T('u_onCloseSet'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { await call('update:cancelOnClose'); stat.textContent = T('u_onCloseOff'); upd.replaceChildren(); } }, T('u_cancelOnClose')))); return; }
+    if (x?.ok !== true) { errorPanel({ error: 'unknown' }); return; }
     stat.textContent = T('u_launched'); upd.replaceChildren();
   }
   async function doInstall(mode) {
@@ -543,6 +545,7 @@ async function settings(m) {
     if (r.error) { stat.textContent = T('updateFail') + ': ' + r.error; return; }
     if (!r.newer) { stat.textContent = T('upToDate') + ' (' + r.current + ')'; return; }
     rel = r.latest;
+    if (r.checksumRequired) { stat.textContent = ''; errorPanel({ error: 'checksum' }); return; }
     stat.textContent = T('newVersion') + ': ' + r.latest.tag + (r.latest.prerelease ? ' (pre-release)' : '') + (r.skipped ? '  |  ' + T('u_wasSkipped') : '');
     const st = state.boot.settings;
     upd.replaceChildren(h('pre', { style: 'white-space:pre-wrap;font:12px inherit;color:var(--mu)' }, (r.latest.notes || '').slice(0, 800)),
