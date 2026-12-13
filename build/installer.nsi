@@ -12,7 +12,10 @@ OutFile "${OUTFILE}"
 InstallDir "$PROGRAMFILES64\Bplus Software\B+ Windows Tweaks"
 InstallDirRegKey HKLM "Software\Bplus Software\B+ Windows Tweaks" "InstallDir"
 RequestExecutionLevel admin
-SetCompressor /SOLID lzma
+!ifndef COMPRESSOR
+  !define COMPRESSOR "/SOLID lzma"
+!endif
+SetCompressor ${COMPRESSOR}
 BrandingText "${PUBLISHER}"
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"

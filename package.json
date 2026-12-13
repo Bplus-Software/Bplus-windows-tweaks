@@ -1,7 +1,7 @@
 {
   "name": "bplus-windows-tweaks",
   "productName": "B+ Windows Tweaks",
-  "version": "0.3.11",
+  "version": "0.3.12",
   "description": "Analysis-based Windows cleaner and optimizer",
   "main": "main.js",
   "author": "Bplus Software",
@@ -52,6 +52,9 @@
       "deleteAppDataOnUninstall": false,
       "include": "build/installer.nsh",
       "shortcutName": "B+ Windows Tweaks"
-    }
+    },
+    "asarUnpack": [
+      "build/icon.png"
+    ]
   }
 }

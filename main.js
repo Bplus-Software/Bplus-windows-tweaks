@@ -81,7 +81,7 @@ function openFd(items) {
     if (same.win.isMinimized()) same.win.restore(); same.win.focus(); return;
   }
   const w = new BrowserWindow({ width: 640, height: 480, minWidth: 520, minHeight: 200, backgroundColor: '#181a1f', title: 'B+ Windows Tweaks', autoHideMenuBar: true, center: true, show: false,
-    icon: path.join(__dirname, 'build', 'icon.png'),
+    icon: iconPath(),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   w.setMenu(null);
   const rec = { win: w, mode, items: new Set(items.map((i) => i.path)), started: false, id: w.webContents.id };
@@ -98,11 +98,17 @@ const ctxLabels = () => (tl() === TL.ar ? { title: 'B+ Windows Tweaks', force: '
 
 const tl = () => { const l = readSettings().lang; return TL[(l === 'auto' ? (/^ar/i.test(app.getLocale()) ? 'ar' : 'en') : l) === 'ar' ? 'ar' : 'en']; };
 function showMain() { if (!mainWin || mainWin.isDestroyed()) { createWindow(); return; } if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
-// Only build/icon.png is packaged into the installed app (package.json "files"); the .ico exists
-// only at build time, so loading it at runtime produced an empty image and an invisible tray icon.
+// build/icon.png is packaged (package.json "files") and asar-unpacked: Chromium reads images
+// from the real filesystem, so an in-asar path loads as an empty image in the installed app
+// (the invisible tray icon bug; the .ico was never even packaged).
+function iconPath() {
+  const p = path.join(__dirname, 'build', 'icon.png');
+  return app.isPackaged ? p.replace('app.asar', 'app.asar.unpacked') : p;
+}
 function appIcon() {
-  const img = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png'));
-  for (const w of [16, 20, 24, 32, 48]) img.addRepresentation({ width: w, height: w, buffer: img.resize({ width: w, height: w }).toPNG() });
+  const src = nativeImage.createFromPath(iconPath());
+  const img = nativeImage.createEmpty();
+  for (const [scale, w] of [[1, 16], [1.25, 20], [1.5, 24], [2, 32], [3, 48]]) img.addRepresentation({ scaleFactor: scale, width: w, height: w, buffer: src.resize({ width: w, height: w }).toPNG() });
   return img;
 }
 function ensureTray(on) {
@@ -134,7 +140,7 @@ async function setTrayStart(on) {
 function createWindow() {
   mainWin = new BrowserWindow({
     show: !process.argv.includes('--tray'), width: 1120, height: 720, minWidth: 900, minHeight: 600, backgroundColor: '#181a1f', title: 'B+ Windows Tweaks',
-    icon: path.join(__dirname, 'build', 'icon.png'), autoHideMenuBar: true,
+    icon: iconPath(), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   mainWin.setMenu(null);
