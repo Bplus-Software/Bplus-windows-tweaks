@@ -106,7 +106,7 @@ function go(p) { state.page = p; renderNav(); renderPage(); }
 function renderPage() {
   const m = $('#main'); m.replaceChildren();
   if (!state.boot.isWin) m.append(h('div', { class: 'banner' }, T('notWindows')));
-  ({ dashboard, clean: cleanPage, optimize, startup, apps, disk, privacy, restore, settings, registry: registryPage, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: healthPage, network: networkPage, diskmap: diskmapPage, device: devicePage, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, forcedel: forcedelPage, problems: problemsPage }[state.page])(m);
+  ({ dashboard, clean: tempReviewEntry, optimize, startup: startupReviewEntry, apps, disk, privacy, restore, settings, registry: registryReview, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: diskHealthReview, network: networkPage, diskmap: spaceReview, device: devicePage, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, forcedel: forcedelPage, problems: problemsPage }[state.page])(m);
 }
 
 // ---------- Dashboard ----------
@@ -237,7 +237,7 @@ async function dashboard(m) {
 }
 
 // ---------- Clean / Privacy (shared list) ----------
-function cleanList(groups, container, state2) {
+function cleanList(groups, container, state2, manual = false) {
   const items = () => state2.items || []; // read live: the list is filled after the scan, not when the page opens
   const sel = state2.sel;
   const sum = () => items().filter((i) => sel[i.id]).reduce((a, i) => a + i.size, 0);
@@ -245,7 +245,7 @@ function cleanList(groups, container, state2) {
   const upd = () => { label.textContent = T('selected') + ': ' + fmt(sum()); btn.disabled = !items().some((i) => sel[i.id]); };
   const btn = h('button', { onclick: async () => {
     const ids = items().filter((i) => sel[i.id]).map((i) => i.id);
-    const notes = [];
+    const notes = manual ? ids.map((id) => T('c_' + id)) : [];
     if (ids.some((id) => items().find((i) => i.id === id).safety === 'review' && id !== 'recycle')) notes.push(T('trashNote'));
     if (ids.includes('recycle')) notes.push(T('recycleNote'));
     if (!(await confirmBox(T('confirmClean') + ' (' + fmt(sum()) + ')', notes, T('cleanSelected')))) return;
@@ -258,7 +258,7 @@ function cleanList(groups, container, state2) {
     container.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
     const r = await call('clean:scan', groups);
     if (r.error) { container.replaceChildren(h('p', { class: 'bd' }, r.error)); return; }
-    btn.textContent = T('cleanSelected'); state2.items = r; for (const i of r) if (sel[i.id] == null) sel[i.id] = i.safety === 'safe' && i.size + i.count > 0;
+    btn.textContent = T('cleanSelected'); state2.items = r; for (const i of r) if (sel[i.id] == null) sel[i.id] = !manual && i.safety === 'safe' && i.size + i.count > 0;
     draw();
   }
   function draw() {
@@ -280,10 +280,11 @@ function cleanList(groups, container, state2) {
   return rescan;
 }
 const cleanState = { sel: {}, items: null }, privState = { sel: {}, items: null };
+function tempReviewEntry(m) { tempReviewPage(m, cleanPage); }
 function cleanPage(m) {
-  m.append(h('h1', {}, T('cleanTitle')), h('p', { class: 'sub' }, T('cleanSub')));
+  m.append(twCallout(tw('Advanced'), tw('TempAdvancedNote')));
   const c = h('div', {}); m.append(c);
-  const re = cleanList(['clean'], c, cleanState);
+  const re = cleanList(['clean'], c, cleanState, true);
   const dupBtn = h('button', { class: 'sec', onclick: () => go('duplicates') }, T('findDupes'));
   m.append(h('p', { class: 'ok', style: 'font-size:13px' }, T('neverTouch')), h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => { cleanState.items = null; re(); } }, T('scan')), dupBtn));
 }
@@ -350,8 +351,9 @@ async function optimize(m) {
 
 // ---------- Startup ----------
 let undo = null;
-async function startup(m) {
-  m.append(h('h1', {}, T('startupTitle')), h('p', { class: 'sub' }, T('startupSub')));
+function startupReviewEntry(m) { startupReview(m, startup); }
+async function startup(m, nested = false) {
+  if (!nested) m.append(h('h1', {}, T('startupTitle')), h('p', { class: 'sub' }, T('startupSub')));
   const l = await call('startup:list');
   if (l.error || !Array.isArray(l)) { m.append(h('p', { class: 'bd' }, l.error || T('none'))); return; }
   if (!l.length) m.append(h('p', { class: 'muted' }, T('none')));
@@ -461,11 +463,13 @@ async function apps(m) {
   function draw() {
     const f = l.filter((a) => a.name.toLowerCase().includes(q.value.toLowerCase())).sort((x, y) => sortBy === 'name' ? x.name.localeCompare(y.name) : sortBy === 'date' ? String(y.installDate || '').localeCompare(String(x.installDate || '')) : (y.sizeKB || 0) - (x.sizeKB || 0));
     out.replaceChildren(...f.map((a) => {
-      const wait = pending.has(key(a));
-      return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  '))),
-        h('span', { class: 'sz' }, a.sizeKB ? fmt(a.sizeKB * 1024) : ''),
-        wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
-          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T('failed')); return; } state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
+      const edge = a.uninstallAvailability === 'unverifiedEdge', wait = pending.has(key(a));
+      const size = a.sizeKB ? fmt(a.sizeKB * 1024) : '';
+      return h('div', { class: 'item' + (edge ? ' edgeInventory' : '') }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  ')),
+        edge ? h('p', { class: 'muted edgeInstallNote' }, T('appsEdgeUnavailable')) : null),
+        h('span', { class: 'sz', title: size ? T('appsSizeEstimate') : '' }, size, edge && size ? h('small', { class: 'muted' }, T('appsEstimated')) : null),
+        edge ? null : wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
+          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T(started?.reason === 'unverifiedEdge' ? 'appsEdgeUnavailable' : 'failed')); return; } state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
     }));
     if (!f.length && !readFailed) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
     if (readFailed) out.prepend(h('p', { class: 'wr', role: 'status' }, T('appsReadFailed')));
@@ -517,7 +521,7 @@ async function restore(m) {
   const logs = await call('clean:log');
   m.append(h('h3', { style: 'margin-top:20px' }, T('lastCleans')), h('div', { class: 'list' }, (Array.isArray(logs) && logs.length ? logs.slice().reverse() : []).map((l) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, new Date(l.t).toLocaleString()), h('span', {}, (l.auto ? 'Auto  |  ' : '') + l.summary.deleted + ' ' + T('files') + ', ' + l.summary.skipped + ' ' + T('skipped'))), h('span', { class: 'sz' }, fmt(l.summary.freed))))));
   const on = await call('sched:status');
-  m.append(h('h3', { style: 'margin-top:20px' }, T('schedTitle')), h('p', { class: 'sub' }, T('schedSub')), h('div', { class: 'row' },
+  m.append(h('h3', { style: 'margin-top:20px' }, T('schedTitle')), h('p', { class: 'sub' }, T('schedSub') + ' ' + tw('TempScheduledNote')), h('div', { class: 'row' },
     h('button', { onclick: async () => { const ok = await call('sched:set', true); toast(ok === true ? T('ok') : T('needsAdmin')); go('restore'); } }, T('schedOn')),
     h('button', { class: 'sec', onclick: async () => { await call('sched:set', false); go('restore'); } }, T('schedOff')),
     h('span', { class: on === true ? 'ok' : 'muted' }, on === true ? T('toggleOn') : T('toggleOff'))));
@@ -611,13 +615,21 @@ async function settings(m) {
 function bootSettings(s) {
   let generation = 0;
   const status = h('p', { class: 'muted', role: 'status' });
+  const traceLine = h('p', { class: 'muted', hidden: true });
   const preview = h('button', { class: 'sec', onclick: async () => { if (await call('boot:preview') !== true) toast(T('failed')); } }, T('bootPreview'));
   const repair = h('button', { class: 'sec', hidden: true, onclick: () => setBoot(true) }, T('bootRepair'));
   const enabled = h('input', { type: 'checkbox', checked: !!s.bootPopup, disabled: !state.boot.isWin, onchange: (e) => setBoot(e.target.checked) });
   const keys = { registered: 'bootStatusRegistered', disabled: 'bootStatusDisabled', missing: 'bootStatusMissing', mismatch: 'bootStatusMismatch', unknown: 'bootStatusUnknown' };
-  const paint = (result) => {
+  const traceKeys = { started:'bootTraceStarted', shownNoReading:'bootTraceNoReading', shownWithReading:'bootTraceShown', alreadyShown:'bootTraceDuplicate', windowFailed:'bootTraceFailed' };
+  const paint = (result, trace) => {
     status.textContent = T(!state.boot.isWin ? 'bootStatusNotWindows' : !s.bootPopup ? 'bootStatusOff' : keys[result] || 'bootStatusUnknown');
     repair.hidden = !s.bootPopup || !['missing','mismatch'].includes(result);
+    traceLine.hidden = !state.boot.isWin || !s.bootPopup;
+    if (!traceLine.hidden) {
+      const at = Number(trace?.at), key = traceKeys[trace?.phase];
+      traceLine.textContent = key && Number.isFinite(at) && at > 0
+        ? T(key) + ' (' + new Date(at).toLocaleString(state.lang) + ')' : T('bootTraceMissing');
+    }
   };
   async function setBoot(on) {
     const current = ++generation;
@@ -628,16 +640,16 @@ function bootSettings(s) {
     if (result && result.ok) { s.bootPopup = on; state.boot.settings.bootPopup = on; }
     else toast(T('failed'));
     enabled.checked = !!s.bootPopup; enabled.disabled = repair.disabled = false;
-    paint(result?.status);
+    paint(result?.status, result?.trace);
   }
   if (state.boot.isWin && s.bootPopup) {
     status.textContent = T('bootStatusChecking');
     const current = ++generation;
-    call('boot:status').then((r) => { if (current === generation) paint(r?.status); }).catch(() => { if (current === generation) paint('unknown'); });
+    call('boot:status').then((r) => { if (current === generation) paint(r?.status, r?.trace); }).catch(() => { if (current === generation) paint('unknown'); });
   } else paint(null);
   return h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('bootTitle')),
     h('label', { class: 'row' }, enabled, T('bootOpt')),
-    h('p', { class: 'muted' }, T('bootNote')), status, h('div', { class: 'row' }, preview, repair));
+    h('p', { class: 'muted' }, T('bootNote')), status, traceLine, h('div', { class: 'row' }, preview, repair));
 }
 
 $('#navSettings').addEventListener('click', e => { e.preventDefault(); go('settings'); });

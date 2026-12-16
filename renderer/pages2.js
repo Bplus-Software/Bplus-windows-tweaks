@@ -27,53 +27,6 @@ const item = (title, sub, ...rest) => h('div', { class: 'item' }, h('div', { cla
 const head = (m, k) => m.append(h('h1', {}, T('nav_' + k)), h('p', { class: 'sub' }, T('sub_' + k)));
 const errBox = (r) => (r && r.error ? h('p', { class: 'bd' }, r.error) : null);
 
-// ---------- Registry ----------
-const regState = { items: null, sel: {} };
-async function registryPage(m) {
-  head(m, 'registry');
-  m.append(h('div', { class: 'banner' }, T('regHonest')));
-  const box = h('div', {});
-  const bk = h('div', {});
-  m.append(box, h('h3', { style: 'margin-top:22px' }, T('regBackups')), bk);
-  async function scan() {
-    box.replaceChildren(loading());
-    const r = await call('reg:scan');
-    if (!r || !Array.isArray(r.items)) { box.replaceChildren(errBox(r) || h('p', { class: 'muted' }, T('none'))); return; }
-    regState.items = r.items; regState.stats = r.stats; regState.sel = {}; for (const i of r.items) regState.sel[i.id] = false; draw();
-  }
-  function draw() {
-    const its = regState.items;
-    const cats = ['run_broken', 'uninstall_orphan', 'shared_dlls', 'app_paths', 'muicache', 'installer_folders', 'open_with'];
-    const stats = h('div', { class: 'card', style: 'margin:12px 0' }, h('h3', {}, T('regChecked')), ...cats.map((c) => { const s = (regState.stats || {})[c] || { checked: 0, found: 0 }; return h('div', { class: 'factor' }, h('span', { class: 'muted' }, T('rc_' + c)), h('b', { class: s.failed ? 'wr' : s.found ? 'wr' : 'ok' }, s.failed ? T('regCheckFail') : T('regChecked1') + ' ' + s.checked + '  |  ' + T('regFound1') + ' ' + s.found)); }));
-    if (!its.length) { box.replaceChildren(h('p', { class: 'ok' }, T('regNone')), stats, h('button', { class: 'sec', onclick: scan }, T('scan'))); return; }
-    const cnt = h('b', {});
-    const btn = h('button', { onclick: async () => {
-      const ids = its.filter((i) => regState.sel[i.id]).map((i) => i.id);
-      if (!(await confirmBox(T('regConfirm') + ' (' + ids.length + ')', [T('regBackupNote')], T('confirmRegistryFix')))) return;
-      const r = await runJob(T('regClean'), () => call('reg:clean', ids));
-      if (!r) return;
-      toast(r.error || (T('regDone') + ': ' + r.done + (r.failed ? ', ' + r.failed + ' ' + T('failed') : '') + (r.restorePoint ? '' : ' | ' + T('rpFail'))), 10000);
-      scan(); loadBk();
-    } }, T('regClean'));
-    const upd = () => { const n = its.filter((i) => regState.sel[i.id]).length; cnt.textContent = T('selected') + ': ' + n; btn.disabled = !n; };
-    box.replaceChildren(...[stats, ...cats.map((c) => {
-      const g = its.filter((i) => i.cat === c); if (!g.length) return null;
-      const all = h('input', { type: 'checkbox', onchange: (e) => { g.forEach((i) => (regState.sel[i.id] = e.target.checked)); draw(); } });
-      return h('div', {}, h('div', { class: 'row', style: 'margin-top:12px' }, all, h('b', {}, T('rc_' + c) + ' (' + g.length + ')'), h('span', { class: 'tag ' + g[0].safety }, T(g[0].safety))),
-        h('div', { class: 'muted', style: 'margin:2px 0 6px' }, T('rc_' + c + '_w')),
-        h('div', { class: 'list' }, g.slice(0, 200).map((i) => h('div', { class: 'item' }, h('input', { type: 'checkbox', checked: !!regState.sel[i.id], onchange: (e) => { regState.sel[i.id] = e.target.checked; upd(); } }), h('div', { class: 't' }, h('b', {}, i.name), h('span', {}, i.detail))))));
-    }), h('div', { class: 'row' }, btn, cnt, h('button', { class: 'sec', onclick: scan }, T('scan')))].filter(Boolean));
-    upd();
-  }
-  async function loadBk() {
-    const l = await call('reg:backups');
-    bk.replaceChildren(...(Array.isArray(l) && l.length ? l.map((b) => item(new Date(b.ts).toLocaleString(), b.count + ' ' + T('regEntries'), h('button', { class: 'sec', onclick: async () => { if (!(await confirmBox(T('regRestoreQ'), [], T('confirmRestoreBackup')))) return; const r = await call('reg:restore', b.id); toast(r && r.ok ? T('regRestored') : T('failed')); } }, T('regRestore')))) : [h('p', { class: 'muted' }, T('none'))]));
-  }
-  m.append(h('p', { class: 'ok', style: 'font-size:13px' }, T('regNever')));
-  if (regState.items) draw(); else box.replaceChildren(h('button', { onclick: scan }, T('scan')));
-  loadBk();
-}
-
 // ---------- Duplicates ----------
 async function duplicatesPage(m) {
   head(m, 'duplicates');
@@ -272,23 +225,6 @@ async function ctxPage(m) {
   } }); return item(c.name, c.where, h('label', { class: 'sw' }, cb, h('s'))); }) : [h('p', { class: 'muted' }, T('none'))]));
 }
 
-// ---------- Disk health ----------
-async function healthPage(m) {
-  head(m, 'health');
-  const out = h('div', {}, loading()); m.append(h('div', { class: 'row' }, refreshBtn(async () => { out.replaceChildren(loading()); await call('health:list', true); go('health'); })), out);
-  const l = await call('health:list');
-  if (!Array.isArray(l) || !l.length) { out.replaceChildren(errBox(l) || h('p', { class: 'muted' }, T('healthNone'))); return; }
-  out.replaceChildren(...l.map((d) => {
-    const ok = d.Health === 'Healthy';
-    const rows = [[T('hType'), (d.Type || '?') + ' / ' + (d.Bus || '')], [T('hSize'), fmt(d.Size || 0)], [T('hStatus'), d.Health + ' / ' + d.Op]];
-    if (d.Temp != null) rows.push([T('hTemp'), d.Temp + ' C']);
-    if (d.Wear != null) rows.push([T('hWear'), d.Wear + '%']);
-    if (d.Hours != null) rows.push([T('hHours'), d.Hours + '']);
-    if (d.ReadErr != null) rows.push([T('hErr'), (d.ReadErr || 0) + ' / ' + (d.WriteErr || 0)]);
-    return h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, d.Name, '  ', h('span', { class: ok ? 'ok' : 'bd' }, ok ? T('hGood') : T('hBad'))), ...rows.map(([a, b]) => h('div', { class: 'factor' }, h('span', { class: 'muted' }, a), h('b', {}, b))));
-  }), h('p', { class: 'muted' }, T('healthNote')));
-}
-
 // ---------- Network ----------
 async function networkPage(m) {
   head(m, 'network');
@@ -302,26 +238,6 @@ async function networkPage(m) {
   } }, T('dns_' + p)))),
   h('h3', { style: 'margin-top:18px' }, T('netResetTitle')), h('p', { class: 'muted' }, T('netResetNote')),
   h('button', { class: 'danger', onclick: async () => { if (!(await confirmBox(T('netResetConfirm'), [], T('netResetTitle')))) return; const r = await runJob(T('netResetTitle'), () => call('net:reset')); if (r) toast(r && r.ok ? T('netResetDone') : T('needsAdmin'), 9000); } }, T('netResetTitle')));
-}
-
-// ---------- Disk map ----------
-async function diskmapPage(m) {
-  head(m, 'diskmap');
-  const out = h('div', {}); const path = h('b', {}); m.append(h('div', { class: 'row' }, path), out);
-  async function scan(dir) {
-    path.textContent = dir; out.replaceChildren(loading());
-    const r = await call('map:scan', dir);
-    if (!r || r.error) { out.replaceChildren(errBox(r)); return; }
-    const max = Math.max(1, ...r.items.map((i) => i.size));
-    const up = dir.replace(/[\\/]+$/, '').replace(/[^\\/]+$/, '');
-    out.replaceChildren(...[
-      dir.length > 3 ? h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => scan(up || dir.slice(0, 3)) }, T('back'))) : null,
-      r.partial ? h('p', { class: 'wr' }, T('mapPartial')) : null,
-      h('div', { class: 'list' }, r.items.map((i) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, i.name + (i.partial ? ' *' : '')), h('div', { class: 'bar', style: 'margin-top:4px' }, h('i', { style: 'width:' + Math.round(i.size / max * 100) + '%' }))),
-        h('span', { class: 'sz' }, fmt(i.size)), h('button', { class: 'sec', onclick: () => scan(i.path) }, T('open')), h('button', { class: 'sec', onclick: () => call('map:reveal', i.path) }, T('showFolder'))))),
-      h('p', { class: 'muted' }, T('mapFiles') + ': ' + fmt(r.filesHere))].filter(Boolean));
-  }
-  scan('C:\\');
 }
 
 // ---------- Wipe free space (section on the Privacy page) ----------

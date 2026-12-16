@@ -39,7 +39,7 @@ for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.js'))) {
     calls++;
   }
 }
-assert.equal(calls, 32); assert.equal(clean, 1);
+assert.equal(calls, 33); assert.equal(clean, 2);
 (async () => {
   const ts = '2026-12-16T12:42:00.000Z', bootId = String(Date.parse(ts));
   assert.deepEqual(boot.parseBoot({ LastBoot: ts, EventBoot: ts, BootMs: 27460 }), { bootId, secs: 27 });
@@ -47,14 +47,20 @@ assert.equal(calls, 32); assert.equal(clean, 1);
   assert.deepEqual(boot.parseBoot({ LastBoot: ts, EventBoot: ts, BootMs: 0 }), { bootId, secs: null });
   assert.deepEqual(boot.parseBoot({ LastBoot: ts, EventBoot: null, BootMs: 72000 }), { bootId, secs: null });
   assert.deepEqual(boot.parseBoot(null), { bootId: null, secs: null });
-  const defaults = { isEnabled: () => true, pause: async () => {}, delays: [0, 1, 1] };
-  const noTime = { bootId, secs: null }, fresh = { bootId, secs: 17 };
+  const oldSession = 'S-1-5-5-0-41', session = 'S-1-5-5-0-42';
+  const identity = boot.popupIdentity(bootId, session);
+  const defaults = { isEnabled: () => true, pause: async () => {}, delays: [0, 1, 1], session: async () => session, now: () => Number(bootId) + 50000 };
+  const noTime = { bootId, identity, secs: null }, fresh = { bootId, identity, secs: 17 };
   let count = 0;
   assert.deepEqual(await boot.waitForBoot({ ...defaults, read: async () => (++count === 2 ? fresh : noTime) }), fresh);
   assert.equal(count, 2);
   assert.deepEqual(await boot.waitForBoot({ ...defaults, read: async () => noTime }), noTime);
-  assert.deepEqual(await boot.waitForBoot({ ...defaults, read: async () => { throw Error('no log'); } }), { bootId:null, secs:null });
-  assert.equal(await boot.waitForBoot({ ...defaults, read: async () => fresh, lastShown: bootId }), null);
+  assert.deepEqual(await boot.waitForBoot({ ...defaults, read: async () => { throw Error('no log'); } }), { bootId:null, identity:boot.popupIdentity(null,session), secs:null });
+  assert.equal(await boot.waitForBoot({ ...defaults, read: async () => fresh, lastShown: { bootId, identity } }), null);
+  assert.deepEqual(await boot.waitForBoot({ ...defaults, read: async () => fresh, lastShown: { bootId, identity: boot.popupIdentity(bootId, oldSession) } }), noTime);
+  assert.deepEqual(await boot.waitForBoot({ ...defaults, read: async () => fresh, now: () => Number(bootId) + 600001 }), noTime);
+  assert.deepEqual(await boot.waitForBoot({ ...defaults, read: async () => fresh, lastShown: { bootId, identity: null } }), noTime);
+  assert.deepEqual(await boot.waitForBoot({ ...defaults, session: async () => null, read: async () => fresh, lastShown: { bootId, identity: null } }), {bootId, identity:null, secs:null});
   count = 0;
   assert.equal(await boot.waitForBoot({ ...defaults, isEnabled: () => count === 0, read: async () => { count++; return fresh; } }), null);
   const exe = 'C:\\Program Files\\B+ Windows Tweaks\\B+ Windows Tweaks.exe';
