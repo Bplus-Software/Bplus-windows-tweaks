@@ -17,7 +17,7 @@ async function guardPage(m) {
       const upd = () => { btn.textContent = T('gQuar') + ' (' + Object.values(sel).filter(Boolean).length + ')'; };
       const btn = h('button', { onclick: async () => {
         const ids = Object.keys(sel).filter((k) => sel[k]); if (!ids.length) return;
-        if (!(await confirmBox(T('gQuarConfirm').replace('{n}', ids.length)))) return;
+        if (!(await confirmBox(T('gQuarConfirm').replace('{n}', ids.length), [], T('gQuar')))) return;
         const res = await call('guard:quarantine', ids); const okN = (res || []).filter((x) => x.ok).length, adm = (res || []).some((x) => x.reason === 'admin');
         toast(okN + ' / ' + ids.length + ' ' + T('gQuarDone') + (adm ? ' - ' + T('needsAdmin') : ''), 8000);
         (res || []).filter((x) => x.ok).forEach((x) => { const e = out.querySelector('[data-id="' + x.id + '"]'); if (e) e.remove(); }); loadQ();
@@ -34,7 +34,7 @@ async function guardPage(m) {
     const l = (await call('guard:qlist')) || [];
     qbox.replaceChildren(h('h3', { style: 'margin-top:18px' }, T('gQuarTitle')), ...(l.length ? [h('div', { class: 'list' }, l.map((e) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, e.label || e.file), h('span', { style: 'direction:ltr;unicode-bidi:isolate;word-break:break-all' }, e.file || '')),
       h('button', { class: 'sec', onclick: async () => { const r = await call('guard:restore', e.id); toast(r && r.ok ? T('gRestored') : T('gRestoreFail')); loadQ(); } }, T('gRestore')),
-      h('button', { class: 'sec', onclick: async () => { if (!(await confirmBox(T('gDelConfirm')))) return; const r = await call('guard:qdelete', e.id); if (!r?.ok) toast(T('failed')); loadQ(); } }, T('gDelete')))))] : [h('p', { class: 'muted' }, T('gQuarEmpty'))]));
+      h('button', { class: 'sec', onclick: async () => { if (!(await confirmBox(T('gDelConfirm'), [], T('gDelete'), true))) return; const r = await call('guard:qdelete', e.id); if (!r?.ok) toast(T('failed')); loadQ(); } }, T('gDelete')))))] : [h('p', { class: 'muted' }, T('gQuarEmpty'))]));
   }
   const steps = ['defender', 'autorun'];
   const go = h('button', { onclick: async () => {
@@ -90,7 +90,7 @@ async function forcedelPage(m) {
           h('p', { class: 'muted', style: 'font-size:12px' }, T('fdWipeCant')));
         if (it.busy) kids.push(h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round((it.pct || 0) * 100) + '%' })), h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => call('fd:wipeStop') }, T('ndStop'))));
         else kids.push(h('div', { class: 'row' }, h('button', { class: 'danger', onclick: async () => {
-          if (!(await confirmBox(T('fdWipeConfirm')))) return;
+          if (!(await confirmBox(T('fdWipeConfirm'), [], T('fdWipeBtn'), true))) return;
           it.busy = true; it.pct = 0; draw();
           const off = window.api.on('fd:progress', (p) => { it.pct = p.pct; const b = list.querySelector('[data-p="' + it.path.replace(/"/g, '') + '"] .bar i'); if (b) b.style.width = Math.round(p.pct * 100) + '%'; });
           const r = await call('fd:wipe', it.path, it.passes); off(); it.busy = false;

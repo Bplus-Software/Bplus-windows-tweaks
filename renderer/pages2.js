@@ -49,7 +49,7 @@ async function registryPage(m) {
     const cnt = h('b', {});
     const btn = h('button', { onclick: async () => {
       const ids = its.filter((i) => regState.sel[i.id]).map((i) => i.id);
-      if (!(await confirmBox(T('regConfirm') + ' (' + ids.length + ')', [T('regBackupNote')]))) return;
+      if (!(await confirmBox(T('regConfirm') + ' (' + ids.length + ')', [T('regBackupNote')], T('confirmRegistryFix')))) return;
       const r = await runJob(T('regClean'), () => call('reg:clean', ids));
       if (!r) return;
       toast(r.error || (T('regDone') + ': ' + r.done + (r.failed ? ', ' + r.failed + ' ' + T('failed') : '') + (r.restorePoint ? '' : ' | ' + T('rpFail'))), 10000);
@@ -67,7 +67,7 @@ async function registryPage(m) {
   }
   async function loadBk() {
     const l = await call('reg:backups');
-    bk.replaceChildren(...(Array.isArray(l) && l.length ? l.map((b) => item(new Date(b.ts).toLocaleString(), b.count + ' ' + T('regEntries'), h('button', { class: 'sec', onclick: async () => { if (!(await confirmBox(T('regRestoreQ')))) return; const r = await call('reg:restore', b.id); toast(r && r.ok ? T('regRestored') : T('failed')); } }, T('regRestore')))) : [h('p', { class: 'muted' }, T('none'))]));
+    bk.replaceChildren(...(Array.isArray(l) && l.length ? l.map((b) => item(new Date(b.ts).toLocaleString(), b.count + ' ' + T('regEntries'), h('button', { class: 'sec', onclick: async () => { if (!(await confirmBox(T('regRestoreQ'), [], T('confirmRestoreBackup')))) return; const r = await call('reg:restore', b.id); toast(r && r.ok ? T('regRestored') : T('failed')); } }, T('regRestore')))) : [h('p', { class: 'muted' }, T('none'))]));
   }
   m.append(h('p', { class: 'ok', style: 'font-size:13px' }, T('regNever')));
   if (regState.items) draw(); else box.replaceChildren(h('button', { onclick: scan }, T('scan')));
@@ -119,7 +119,7 @@ async function duplicatesPage(m) {
     const lab = h('b', {});
     const btn = h('button', { onclick: async () => {
       const paths = all.filter((f) => del[f.path]).map((f) => f.path);
-      if (!(await confirmBox(T('dupConfirm') + ' (' + paths.length + ')', [T('trashNote')]))) return;
+      if (!(await confirmBox(T('dupConfirm') + ' (' + paths.length + ')', [T('trashNote')], T('toBin')))) return;
       const x = await runJob(T('dupMove'), () => call('dup:delete', paths));
       if (x) toast(x.error || (T('cleanedDone') + ': ' + fmt(x.freed) + ', ' + x.deleted + ' ' + T('files') + (x.skipped ? ', ' + x.skipped + ' ' + T('skipped') : '') + (x.unverified ? ' | ' + T('dupNotVerified').replace('{n}',x.unverified) : '')), 10000);
       go2();
@@ -197,7 +197,7 @@ async function servicesPage(m) {
     const rest = l.filter((s) => match(s) && !sug.includes(s) && !maybe.includes(s) && (showProt || s.tag !== 'protected'));
     const sec = (title, sub, list, extra) => list.length ? [h('h3', { style: 'margin:16px 0 2px' }, title + ' (' + list.length + ')'), h('p', { class: 'muted', style: 'margin:0 0 6px' }, sub), extra || null, h('div', { class: 'list' }, list.map(row))].filter(Boolean) : [];
     const all = h('button', { onclick: async () => {
-      if (!(await confirmBox(T('svcAllConfirm') + ' (' + sug.length + ')', sug.map((s) => s.display)))) return;
+      if (!(await confirmBox(T('svcAllConfirm') + ' (' + sug.length + ')', sug.map((s) => s.display), T('svcDisableAll')))) return;
       const r = await runJob(T('svcDisableAll'), async (rep) => { let n = 0; const todo = sug.slice(); for (const s of todo) { rep({ text: s.display, pct: n / todo.length }); if (await turnOff(s)) n++; } return n; });
       if (r != null) toast(T('svcAllDone') + ': ' + r + '. ' + T('undoHint'), 8000); draw();
     } }, T('svcDisableAll'));
@@ -215,7 +215,7 @@ async function tasksPage(m) {
   if (!Array.isArray(l)) { out.replaceChildren(errBox(l) || h('p', { class: 'muted' }, T('none'))); return; }
   function draw() {
     out.replaceChildren(...(l.length ? l.map((t) => item(t.name, t.path, tagEl(t.tag), h('button', { onclick: async () => {
-      if (!(await confirmBox(T('taskConfirm') + ' ' + t.name + '?'))) return;
+      if (!(await confirmBox(T('taskConfirm') + ' ' + t.name + '?', [], T('disable')))) return;
       const r = await call('task:disable', t.path, t.name);
       if (r && r.ok) { l.splice(l.indexOf(t), 1); draw(); toast(T('undoHint')); } else toast(T('needsAdmin'));
     } }, T('disable')))) : [h('p', { class: 'muted' }, T('none'))]));
@@ -238,7 +238,7 @@ async function gamePage(m) {
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => (power = e.target.checked) }), T('gamePower')),
       h('div', { class: 'row' }, h('button', { onclick: async () => {
         const ids = r.apps.filter((a) => sel[a.id]).map((a) => a.id);
-        if (!(await confirmBox(T('gameConfirm') + ' (' + ids.length + ')', [T('gameSave')]))) return;
+        if (!(await confirmBox(T('gameConfirm') + ' (' + ids.length + ')', [T('gameSave')], T('gameStart')))) return;
         const x = await runJob(T('gameStart'), () => call('game:start', ids, power)); if (!x) return; toast(x.error || (T('gameStarted') + ': ' + x.closed + '/' + x.asked), 8000); go('game');
       } }, T('gameStart')))].filter(Boolean));
   }
@@ -254,7 +254,7 @@ async function swupdatePage(m) {
   if (r.missing) { out.replaceChildren(h('p', { class: 'wr' }, T('swNoWinget'))); return; }
   if (!r.items.length) { out.replaceChildren(h('p', { class: 'ok' }, T('swNone'))); return; }
   out.replaceChildren(...r.items.map((u) => { const b = h('button', { onclick: async () => {
-    if (!(await confirmBox(T('swConfirm') + ' ' + u.name + ' ' + u.version + ' > ' + u.available + '?'))) return;
+    if (!(await confirmBox(T('swConfirm') + ' ' + u.name + ' ' + u.version + ' > ' + u.available + '?', [], T('swUpdate')))) return;
     b.disabled = true; const x = await runJob(T('swUpdate') + ' ' + u.name, () => call('sw:upgrade', u.id)); if (!x) { b.disabled = false; return; }
     toast(x.ok ? T('swDone') : (T('failed') + ': ' + (x.msg || '')), 9000); if (x.ok) b.closest('.item').remove(); else { b.disabled = false; b.textContent = T('swUpdate'); }
   } }, T('swUpdate')); return item(u.name, u.id + '  |  ' + u.version + '  >  ' + u.available, b); }));
@@ -297,11 +297,11 @@ async function networkPage(m) {
   load();
   netDiagSection(m, load);
   m.append(h('h3', { style: 'margin-top:18px' }, 'DNS'), h('div', { class: 'row' }, ['auto', 'cloudflare', 'google', 'quad9'].map((p) => h('button', { class: p === 'auto' ? 'sec' : '', onclick: async () => {
-    if (!(await confirmBox(T('dnsConfirm') + ' ' + T('dns_' + p) + '?'))) return;
+    if (!(await confirmBox(T('dnsConfirm') + ' ' + T('dns_' + p) + '?', [], T('confirmChangeDns')))) return;
     const r = await call('net:dns', p); toast(r && r.ok ? T('undoHint') : T('needsAdmin')); load();
   } }, T('dns_' + p)))),
   h('h3', { style: 'margin-top:18px' }, T('netResetTitle')), h('p', { class: 'muted' }, T('netResetNote')),
-  h('button', { class: 'danger', onclick: async () => { if (!(await confirmBox(T('netResetConfirm')))) return; const r = await runJob(T('netResetTitle'), () => call('net:reset')); if (r) toast(r && r.ok ? T('netResetDone') : T('needsAdmin'), 9000); } }, T('netResetTitle')));
+  h('button', { class: 'danger', onclick: async () => { if (!(await confirmBox(T('netResetConfirm'), [], T('netResetTitle')))) return; const r = await runJob(T('netResetTitle'), () => call('net:reset')); if (r) toast(r && r.ok ? T('netResetDone') : T('needsAdmin'), 9000); } }, T('netResetTitle')));
 }
 
 // ---------- Disk map ----------
@@ -329,7 +329,7 @@ function wipeSection(m) {
   const st = h('span', { class: 'muted' }); let running = false;
   const b = h('button', { class: 'sec', onclick: async () => {
     if (running) { await call('wipe:stop'); running = false; b.textContent = T('wipeStart'); st.textContent = ''; return; }
-    if (!(await confirmBox(T('wipeConfirm')))) return;
+    if (!(await confirmBox(T('wipeConfirm'), [], T('wipeTitle'), true))) return;
     if ((await call('wipe:start', 'C')) === true) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); } else st.textContent = T('failed');
   } }, T('wipeStart'));
   window.api.on('wipe:done', (code) => { running = false; b.textContent = T('wipeStart'); st.textContent = T(code === 0 || code === null ? 'wipeDone' : 'failed'); });
@@ -389,7 +389,7 @@ async function badSectorsPage(m) {
   } }, T('badCheck'));
   const surf = h('button', { class: 'danger', onclick: async () => {
     const notes = [T('badSurf1'), T('badSurf2'), cur.system ? T('badSurfSys') : T('badSurfOther'), T('badBackup')];
-    if (!(await confirmBox(T('badSurfTitle') + ' ' + cur.letter + '?', notes))) return;
+    if (!(await confirmBox(T('badSurfTitle') + ' ' + cur.letter + '?', notes, T(cur.system ? 'confirmScheduleDisk' : 'confirmStartDisk')))) return;
     const r = await runJob(T('badSurfTitle') + ' ' + cur.letter, () => call('bad:surface', cur.letter));
     if (!r) return;
     res.replaceChildren(h('div', { class: 'card' }, r.scheduled ? h('p', { class: 'ok' }, T('badScheduled')) : r.ok ? h('p', { class: r.badKB && r.badKB !== '0' ? 'bd' : 'ok' }, T('badDone') + ': ' + (r.badKB != null ? r.badKB + ' KB ' + T('badInBad') : T('devNA'))) : h('p', { class: 'bd' }, r.msg === 'Needs administrator' ? T('needsAdmin') : (r.msg || r.error || 'Failed'))));
@@ -425,7 +425,7 @@ async function diskOptPage(m) {
     };
     const run = async (mode) => {
       const msg = mode === 'full' ? [T('optFullNote')] : [d.media === 'SSD' ? T('optSSDnote') : d.media === 'HDD' ? T('optHDDnote') : T('optUnknownNote')];
-      if (!(await confirmBox(T(mode === 'full' ? 'optFullConfirm' : 'optConfirm') + ' ' + d.letter + '?', msg))) return;
+      if (!(await confirmBox(T(mode === 'full' ? 'optFullConfirm' : 'optConfirm') + ' ' + d.letter + '?', msg, T(mode === 'full' ? 'optFull' : d.media === 'SSD' ? 'confirmRunTrim' : d.media === 'HDD' ? 'confirmDefrag' : 'optRun')))) return;
       btn.disabled = true; if (fullBtn) fullBtn.disabled = true;
       const r = await runJob(T('a_trim') + ' ' + d.letter, () => call('drv:opt', d.letter, mode));
       btn.disabled = false; if (fullBtn) fullBtn.disabled = false; show(r);
@@ -455,7 +455,7 @@ async function msAppsPage(m) {
     const ids = r.edge.filter((e) => pickE[e.id] && !e.applied).map((e) => e.id), apps = r.apps.filter((a) => pickA[a.id]);
     if (!ids.length && !apps.length) return;
     const notes = [ids.length ? T('msConfirmEdge') : null, apps.length ? T('msConfirmApps') + ': ' + apps.map((a) => a.name).join(', ') : null, T('msNoUninstall')].filter(Boolean);
-    if (!(await confirmBox(T('msApply') + '?', notes))) return;
+    if (!(await confirmBox(T('msApply') + '?', notes, T(ids.length && apps.length ? 'confirmMsBoth' : apps.length ? 'confirmMsRemove' : 'confirmMsSettings')))) return;
     goBtn.disabled = true; let bad = 0;
     if (ids.length) { const x = await runJob(T('msEdgeTitle'), () => call('ms:edge', ids)); bad += Array.isArray(x) && x.length === ids.length ? x.filter(y => !y.ok).length : ids.length; }
     if (apps.length) { const x = await runJob(T('msAppsTitle'), () => call('ms:remove', apps.map((a) => a.id))); bad += Array.isArray(x) && x.length === apps.length ? x.filter(y => !y.ok).length : apps.length; }
@@ -498,8 +498,8 @@ function netDiagSection(m, reloadInfo) {
       h('h3', { style: 'margin-top:14px' }, T('ndFix')), h('p', { class: 'muted' }, T('ndFixNote')),
       h('div', { class: 'row' },
         h('button', { class: rec.flush ? '' : 'sec', onclick: async () => { const q = await call('net:flush'); toast(q && q.ok ? T('mDns') : T('ndFail')); } }, T('ndFlush')),
-        h('button', { class: rec.cloudflare ? '' : 'sec', onclick: async () => { if (!(await confirmBox(T('dnsConfirm') + ' ' + T('dns_cloudflare') + '?'))) return; const q = await call('net:dns', 'cloudflare'); toast(q && q.ok ? T('undoHint') : T('needsAdmin')); reloadInfo(); } }, T('ndCf')),
-        h('button', { class: rec.reset ? 'danger' : 'sec', onclick: async () => { if (!(await confirmBox(T('netResetConfirm')))) return; const q = await runJob(T('netResetTitle'), () => call('net:reset')); if (q) toast(q && q.ok ? T('netResetDone') : T('needsAdmin'), 9000); } }, T('netResetTitle'))));
+        h('button', { class: rec.cloudflare ? '' : 'sec', onclick: async () => { if (!(await confirmBox(T('dnsConfirm') + ' ' + T('dns_cloudflare') + '?', [], T('confirmChangeDns')))) return; const q = await call('net:dns', 'cloudflare'); toast(q && q.ok ? T('undoHint') : T('needsAdmin')); reloadInfo(); } }, T('ndCf')),
+        h('button', { class: rec.reset ? 'danger' : 'sec', onclick: async () => { if (!(await confirmBox(T('netResetConfirm'), [], T('netResetTitle')))) return; const q = await runJob(T('netResetTitle'), () => call('net:reset')); if (q) toast(q && q.ok ? T('netResetDone') : T('needsAdmin'), 9000); } }, T('netResetTitle'))));
   }
   function drawHist() {
     const l = hist(); hbox.replaceChildren(...(l.length ? [h('h3', { style: 'margin-top:14px' }, T('ndLast')), h('div', { class: 'list' }, l.map((x) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, new Date(x.at).toLocaleString(document.documentElement.lang === 'ar' ? 'ar' : 'en')), h('span', { style: 'direction:ltr;unicode-bidi:isolate' }, '\u2193 ' + f1(x.down) + '   \u2191 ' + f1(x.up) + '   ping ' + f1(x.ping) + ' ms'))))), h('button', { class: 'sec', onclick: () => { localStorage.removeItem(LS); drawHist(); } }, T('ndClear'))] : []));

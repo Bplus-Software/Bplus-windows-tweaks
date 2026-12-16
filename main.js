@@ -28,7 +28,7 @@ const fixes = require('./lib/fixes');
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
 const logFile = () => path.join(dataDir(), 'clean-log.jsonl');
-const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true, updFreq: 'start', updSkip: '', updDownloadOnly: false, updOnClose: false, updLast: 0, ramAuto: 0, bootPopup: false, bootLast: 0, tray: false, trayStart: false, trayAsked: false };
+const defaults = { lang: 'auto', theme: 'dark', autoCheck: true, includePre: true, updFreq: 'start', updSkip: '', updDownloadOnly: false, updOnClose: false, updLast: 0, ramAuto: 0, bootPopup: false, tray: false, trayStart: false, trayAsked: false };
 function readSettings() { try { return { ...defaults, ...JSON.parse(fs.readFileSync(settingsFile(), 'utf8')) }; } catch (e) { return { ...defaults }; } }
 function writeSettings(s) {
   fs.mkdirSync(dataDir(), { recursive: true });
@@ -81,7 +81,7 @@ function openFd(items) {
     if (same.win.isMinimized()) same.win.restore(); same.win.focus(); return;
   }
   const w = new BrowserWindow({ width: 640, height: 480, minWidth: 520, minHeight: 200, backgroundColor: '#181a1f', title: 'B+ Windows Tweaks', autoHideMenuBar: true, center: true, show: false,
-    icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    icon: iconPath(),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   w.setMenu(null);
   const rec = { win: w, mode, items: new Set(items.map((i) => i.path)), started: false, id: w.webContents.id };
@@ -98,11 +98,24 @@ const ctxLabels = () => (tl() === TL.ar ? { title: 'B+ Windows Tweaks', force: '
 
 const tl = () => { const l = readSettings().lang; return TL[(l === 'auto' ? (/^ar/i.test(app.getLocale()) ? 'ar' : 'en') : l) === 'ar' ? 'ar' : 'en']; };
 function showMain() { if (!mainWin || mainWin.isDestroyed()) { createWindow(); return; } if (!mainWin.isVisible()) mainWin.show(); if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); }
+// build/icon.png is packaged (package.json "files") and asar-unpacked: Chromium reads images
+// from the real filesystem, so an in-asar path loads as an empty image in the installed app
+// (the invisible tray icon bug; the .ico was never even packaged).
+function iconPath() {
+  const p = path.join(__dirname, 'build', 'icon.png');
+  return app.isPackaged ? p.replace('app.asar', 'app.asar.unpacked') : p;
+}
+function appIcon() {
+  const src = nativeImage.createFromPath(iconPath());
+  const img = nativeImage.createEmpty();
+  for (const [scale, w] of [[1, 16], [1.25, 20], [1.5, 24], [2, 32], [3, 48]]) img.addRepresentation({ scaleFactor: scale, width: w, height: w, buffer: src.resize({ width: w, height: w }).toPNG() });
+  return img;
+}
 function ensureTray(on) {
   if (!on) { if (tray) { tray.destroy(); tray = null; } return; }
   if (tray || !win.isWin) return;
   try {
-    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.ico')));
+    tray = new Tray(appIcon());
     const build = () => { const t = tl(); tray.setToolTip(t.tip); tray.setContextMenu(Menu.buildFromTemplate([
       { label: t.open, click: showMain },
       { label: t.ram, click: async () => { try { const r = await tools.freeRam(); if (r && r.ok) send('ram:auto', r); } catch (e) {} } },
@@ -127,7 +140,7 @@ async function setTrayStart(on) {
 function createWindow() {
   mainWin = new BrowserWindow({
     show: !process.argv.includes('--tray'), width: 1120, height: 720, minWidth: 900, minHeight: 600, backgroundColor: '#181a1f', title: 'B+ Windows Tweaks',
-    icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'), autoHideMenuBar: true,
+    icon: iconPath(), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   mainWin.setMenu(null);
@@ -138,38 +151,55 @@ function createWindow() {
   if (process.argv.includes('--open-startup')) mainWin.webContents.once('did-finish-load', () => setTimeout(() => send('nav', 'startup'), 400));
 }
 
-// ---- Boot popup (opt-in, runs from a per-user Run entry, exits after the card) ----
-const BOOT_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', BOOT_RUN_NAME = 'BplusWindowsTweaksBootPopup';
+// ---- Boot popup (opt-in, separate per-user sign-in helper) ----
 let popWin = null;
-async function runBootPopup() {
+const shownBoot = () => path.join(dataDir(), 'boot-popup-shown');
+function lastShownBoot() { try { return fs.readFileSync(shownBoot(), 'utf8').trim(); } catch (_) { return null; } }
+function showBootCard({ secs = null, preview = false, onShown = () => {} } = {}) {
+  if (popWin && !popWin.isDestroyed()) return true;
   const s = readSettings();
-  if (!s.bootPopup || !win.isWin) { app.quit(); return; }
-  let info = null;
-  for (let i = 0; i < 9; i++) { // wait up to ~2 min for Windows to write this boot's measurement
-    await new Promise((r) => setTimeout(r, i === 0 ? 20000 : 12000));
-    info = await boot.bootInfo(); if (info && info.fresh) break;
-  }
-  if (!info || info.time === s.bootLast) { app.quit(); return; } // nothing readable, or already shown
-  writeSettings({ ...readSettings(), bootLast: info.time });
-  const sug = boot.suggest(await startup.list());
-  const lang = /^ar/i.test(app.getLocale()) && s.lang !== 'en' || s.lang === 'ar' ? 'ar' : 'en';
+  const lang = s.lang === 'ar' || (s.lang !== 'en' && /^ar/i.test(app.getLocale())) ? 'ar' : 'en';
   const wa = require('electron').screen.getPrimaryDisplay().workArea;
-  popWin = new BrowserWindow({ width: 360, height: 210, x: wa.x + 10, y: wa.y + wa.height - 220, frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: true, hasShadow: false, show: false,
+  const width = Math.min(360, wa.width), height = Math.min(220, wa.height);
+  const w = popWin = new BrowserWindow({ width, height, x: wa.x + Math.min(10, wa.width - width), y: wa.y + Math.max(0, wa.height - height - 10), frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: true, hasShadow: false, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
-  const qs = new URLSearchParams({ secs: String(info.secs), n: String(sug.length), names: sug.slice(0, 3).map((e) => e.name).join(', '), prev: info.fresh ? '0' : '1', lang });
-  popWin.loadFile(path.join(__dirname, 'renderer', 'boot.html'), { search: qs.toString() });
-  popWin.once('ready-to-show', () => popWin.showInactive());
-  popWin.on('closed', () => app.quit());
+  const qs = new URLSearchParams({ secs: secs == null ? '' : String(secs), preview: preview ? '1' : '0', lang });
+  let loaded = false, visible = false;
+  const startWhenReady = () => {
+    if (!loaded || !visible || w.isDestroyed()) return;
+    try { onShown(); } catch (e) { logLine({ t: Date.now(), bootPopup: 'couldNotRecordDisplay' }); }
+    w.webContents.send('boot:visible');
+  };
+  w.webContents.once('did-finish-load', () => { loaded = true; startWhenReady(); });
+  w.once('ready-to-show', () => w.showInactive());
+  w.once('show', () => { visible = true; startWhenReady(); });
+  w.on('closed', () => { if (popWin === w) popWin = null; if (POPUP) app.quit(); });
+  w.loadFile(path.join(__dirname, 'renderer', 'boot.html'), { search: qs.toString() }).catch(() => { if (!w.isDestroyed()) w.close(); });
+  return true;
 }
-async function setBootPopup(on) {
-  if (!win.isWin) return false;
-  if (on) return win.regSet(BOOT_RUN_KEY, BOOT_RUN_NAME, 'REG_SZ', '"' + process.execPath + '" --boot-popup');
-  await win.regDelete(BOOT_RUN_KEY, BOOT_RUN_NAME); return true;
+async function runBootPopup() {
+  const enabled = () => win.isWin && readSettings().bootPopup;
+  if (!enabled()) { app.quit(); return; }
+  const info = await boot.waitForBoot({ isEnabled: enabled, lastShown: lastShownBoot() });
+  if (!info || !enabled()) { app.quit(); return; }
+  // Claim this boot across overlapping helper launches. Ignore an abandoned lock
+  // after three minutes; don't record the card as seen until the window shows.
+  const lock = path.join(dataDir(), 'boot-popup-' + (info.bootId || 'unknown') + '.lock');
+  fs.mkdirSync(dataDir(), { recursive: true });
+  try {
+    if (Date.now() - fs.statSync(lock).mtimeMs > 180000) fs.unlinkSync(lock);
+  } catch (_) {}
+  try { fs.writeFileSync(lock, '', { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') { app.quit(); return; } throw e; }
+  app.once('will-quit', () => { try { fs.unlinkSync(lock); } catch (_) {} });
+  if (info.bootId && lastShownBoot() === info.bootId) { app.quit(); return; }
+  showBootCard({ secs: info.secs, onShown: () => {
+    if (info.bootId) fs.writeFileSync(shownBoot(), info.bootId);
+  } });
 }
 
 app.whenReady().then(async () => {
   if (process.argv.includes('--auto-clean')) { try { await autoClean(); } catch (e) {} app.quit(); return; }
-  if (POPUP) { runBootPopup(); return; }
+  if (POPUP) { runBootPopup().catch(() => { logLine({ t: Date.now(), bootPopup: 'helperFailed' }); app.quit(); }); return; }
   const fdItems = fdargs.parse(process.argv);
   if (fdItems.length) { openFd(fdItems); setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000); return; } // right-click start: no main window
   createWindow();
@@ -236,9 +266,28 @@ h('tray:set', async (o) => {
   const saved = { ...readSettings(), tray: next.tray, trayAsked: true, trayStart: next.trayStart };
   writeSettings(saved); ensureTray(saved.tray); return { ok: true, settings: saved };
 });
-h('boot:set', async (on) => { const ok = await setBootPopup(!!on); if (ok) writeSettings({ ...readSettings(), bootPopup: !!on }); return ok; });
-h('boot:open', () => { try { require('child_process').spawn(process.execPath, ['--open-startup'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
-h('boot:close', () => { if (popWin && !popWin.isDestroyed()) popWin.close(); else app.quit(); return true; });
+h('boot:status', async () => ({ status: await boot.registration(process.execPath) }));
+h('boot:set', async (on) => {
+  const result = await boot.setRegistration(process.execPath, !!on);
+  if (result.ok) writeSettings({ ...readSettings(), bootPopup: !!on });
+  return result;
+});
+h('boot:preview', () => POPUP ? false : showBootCard({ secs: 27, preview: true }));
+ipcMain.handle('boot:open', (e) => {
+  if (!popWin || popWin.isDestroyed() || popWin.webContents !== e.sender) return false;
+  if (!POPUP) { showMain(); send('nav', 'startup'); return true; }
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(process.execPath, ['--open-startup'], { detached: true, stdio: 'ignore' });
+      child.once('spawn', () => { child.unref(); resolve(true); });
+      child.once('error', () => resolve(false));
+    } catch (_) { resolve(false); }
+  });
+});
+ipcMain.handle('boot:close', (e) => {
+  if (!popWin || popWin.isDestroyed() || popWin.webContents !== e.sender) return false;
+  popWin.close(); return true;
+});
 h('startup:suggest', async () => boot.suggest(await startup.list()));
 h('cpu:temp', (o) => (o && o.live ? tools.cpuTempFast() : tools.cpuTemp()));
 h('cpu:stop', () => { pawnio.stopSession(); return true; });
