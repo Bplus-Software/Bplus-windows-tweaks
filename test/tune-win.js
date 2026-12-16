@@ -47,6 +47,7 @@ const boot = require('../lib/boot');
     await fs.writeFile(path.join(root,'reviewed.tmp'),'fixture');
     const t = {scope:'user',root,age:1}, now = () => Date.now()+3*86400000;
     const r = await temp.scan(t,{now});
+    if (r.error) console.log('Windows fixture paths', JSON.stringify({ root, canonical: await fs.realpath(root) }));
     assert.ok(!r.error && r.files.size === 1, JSON.stringify(r));
     assert.equal((await temp.clean(r,[...r.files.keys()],{now})).deleted,1);
     assert.ok((await fs.stat(root)).isDirectory());
