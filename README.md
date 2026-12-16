@@ -7,6 +7,6 @@ Analysis-based Windows cleaner and optimizer by Bplus Software. Windows 10 and 1
 - Startup manager, installed apps, big files, privacy traces, file shredder, restore points, weekly automatic clean.
 - Updates come from GitHub Releases (Settings > Updates).
 
-No registry cleaner and no driver updater on purpose.
+No general-purpose registry optimizer or driver updater. The Registry review can remove only explicitly selected, rechecked current-user references after an exact backup and a confirmed Windows restore point. System keys and uncertain results are read-only.
 
 Build: `npm install`, `npm test`, then package with electron-builder (`win-unpacked`) and `build/installer.nsi`.

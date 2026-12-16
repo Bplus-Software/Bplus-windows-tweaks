@@ -57,6 +57,17 @@ const updater=require('../lib/updater'), system=require('../lib/system'), win=re
     const b={DisplayName:'Beta',DisplayVersion:'1',PSPath:'key-b',UninstallString:'beta.exe'};
     win.psJson=async()=>({ok:true,entries:[a,b]}); const first=await apps.list();
     win.psJson=async()=>({ok:true,entries:[b,a]}); const second=await apps.list();
+    const edge={Publisher:'Microsoft Corporation',DisplayName:'Microsoft Edge',DisplayVersion:'158.0',PSPath:'HKLM:Edge',EstimatedSize:2516582,UninstallString:'__fixture_not_an_executable__'};
+    const beta={...edge,DisplayName:'Microsoft Edge Beta',PSPath:'HKLM:Beta'};
+    win.psJson=async()=>({ok:true,entries:[edge,beta]}); const edgeRows=await apps.list();
+    const stable=edgeRows.find(x=>x.name===edge.DisplayName);
+    assert.equal(stable.sizeKB,edge.EstimatedSize);
+    assert.equal(stable.uninstallAvailability,'unverifiedEdge');
+    assert.equal(edgeRows.find(x=>x.name===beta.DisplayName).uninstallAvailability,undefined);
+    assert.deepEqual(await apps.uninstall(stable.id),{ok:false,reason:'unverifiedEdge'});
+    win.psJson=async()=>({ok:true,entries:[{...edge,UninstallString:''}]});
+    assert.equal((await apps.list())[0].uninstallAvailability,'unverifiedEdge');
+
     assert.equal(first[0].id,second[1].id);assert.equal(first[1].id,second[0].id);
   } finally { [win.isWin,win.psJson]=saved; }
   console.log('Review regression tests passed: changing/missing/alias duplicates, missing/changed installer checksum, hard stops before mutations, wrong folder refusal, update I/O recovery, uninstall inventory failures');

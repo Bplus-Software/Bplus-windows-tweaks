@@ -1,12 +1,14 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { app, BrowserWindow, screen } = require('electron');
+const { app, BrowserWindow } = require('electron');
+app.setVersion(require('../package.json').version + '-local-review');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tweaks-boot-ui-'));
 const mode = process.env.BOOT_CASE || 'preview';
-const marker = path.join(tmp, 'boot-popup-shown');
+const marker = path.join(tmp, 'boot-popup-shown'), trace = path.join(tmp, 'boot-popup-status.json');
+const winBoot = String(Date.now() - 90000), actualSession='S-1-5-5-0-42';
 app.setPath('userData', tmp);
 fs.writeFileSync(path.join(tmp,'settings.json'), JSON.stringify({autoCheck:false,trayAsked:true,bootPopup:mode !== 'off',lang:mode === 'fresh' ? 'ar' : 'en'}));
 const errors = [];
@@ -19,12 +21,12 @@ if (mode !== 'preview') {
   require('../lib/win').isWin = true; // Only the host integration test; no Windows operations run.
   const boot = require('../lib/boot');
   const wait = boot.waitForBoot;
-  boot.waitForBoot = (opts) => wait({ ...opts, read: async () => ({bootId:'98765', secs:mode === 'fresh' ? 29 : null}), delays: [0,0] });
-  if (mode === 'duplicate') fs.writeFileSync(marker,'98765');
+  boot.waitForBoot = (opts) => wait({ ...opts, read: async () => ({bootId:winBoot, secs:mode === 'missing' ? null : 29}), session: async () => actualSession, delays: [0,0] });
+  if (mode === 'duplicate' || mode === 'relogin') fs.writeFileSync(marker,JSON.stringify({bootId:winBoot,identity:boot.popupIdentity(winBoot,mode === 'duplicate' ? actualSession : 'S-1-5-5-0-41')}));
 }
 require('../main');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const snap = async (name, w) => { if (process.env.BOOT_SHOTS) { await sleep(350); fs.writeFileSync(path.join(process.env.BOOT_SHOTS, name + '.png'), (await w.capturePage()).toPNG()); } };
+const snap = async (name, w, rect) => { if (process.env.BOOT_SHOTS) { await sleep(350); fs.writeFileSync(path.join(process.env.BOOT_SHOTS, name + '.png'), (await w.capturePage(rect)).toPNG()); } };
 const pop = () => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/boot.html'));
 const until = async (pred, desc) => {
   for (let i=0; i<80; i++) { const v = await pred(); if (v) return v; await sleep(100); }
@@ -36,6 +38,8 @@ app.on('will-quit', (e) => {
   if (mode === 'preview') return;
   e.preventDefault(); // Inspect final state before exiting the test harness.
   if (mode === 'off' || mode === 'duplicate') {
+    if (mode === 'duplicate' && JSON.parse(fs.readFileSync(trace,'utf8')).phase !== 'alreadyShown') errors.push('Duplicate trace not recorded');
+    if (mode === 'off' && fs.existsSync(trace)) errors.push('Opted-out helper wrote trace');
     if (BrowserWindow.getAllWindows().length) errors.push('Popup unexpectedly created');
     passed = true;
   }
@@ -58,12 +62,22 @@ app.on('will-quit', (e) => {
       await wc.executeJavaScript("document.querySelector('#modalBtns .sec').click(); void 0");
       assert.equal(await wc.executeJavaScript("window.__calls.includes('apps:uninstall')"),false);
     }
-    await wc.executeJavaScript("delete window.__mock; state.boot.settings.lang='en'; applyLang(); go('settings'); void 0");
+    await wc.executeJavaScript(`state.boot.settings.lang='en'; applyLang(); window.__mock=(ch)=>ch==='apps:list'?[{id:'edge-fixture',name:'Microsoft Edge',version:'Example',sizeKB:2516582,publisher:'Microsoft Corporation',uninstallAvailability:'unverifiedEdge'}]:null; go('apps'); void 0`);
+    await until(() => wc.executeJavaScript("!!document.querySelector('.edgeInventory')"), 'Edge guard shown');
+    const edge = await wc.executeJavaScript("(() => { const row=document.querySelector('.edgeInventory'); return { text:row.innerText, hasAction:!!row.querySelector('button,.spin') }; })()");
+    assert.match(edge.text,/Windows lists Edge/); assert.match(edge.text,/Windows estimate/); assert.equal(edge.hasAction,false);
+    await snap('tweaks-followup-edge',w,{x:210,y:69,width:894,height:243});
+    await wc.executeJavaScript(`state.boot.isWin=true; state.boot.settings.bootPopup=true; window.__mock=(ch)=>ch==='boot:status'?{status:'registered',trace:{phase:'shownNoReading',at:Date.now()}}:null; go('settings'); void 0`);
+    await until(() => wc.executeJavaScript("document.querySelector('#main').innerText.includes('Last automatic card')"), 'startup trace shown');
+    await wc.executeJavaScript("[...document.querySelectorAll('#main h3')].find(e=>e.textContent===T('bootTitle')).scrollIntoView({block:'center'}); void 0");
+    const settingsClip = await wc.executeJavaScript("(() => {const p=[...document.querySelectorAll('#main h3')].find(e=>e.textContent===T('bootTitle')).parentElement.getBoundingClientRect(); return {x:Math.floor(p.x-8),y:Math.floor(p.y-8),width:Math.ceil(p.width+16),height:Math.ceil(p.height+16)};})()");
+    await snap('tweaks-followup-boot-status',w,settingsClip);
+    await wc.executeJavaScript("delete window.__mock; state.boot.isWin=false; state.boot.settings.lang='en'; applyLang(); go('settings'); void 0");
     await wc.executeJavaScript("[...document.querySelectorAll('#main button')].find(b=>b.textContent===T('bootPreview')).click(); void 0");
     const p = await until(() => pop()?.isVisible() && pop(), 'preview shown');
     assert.equal(await p.webContents.executeJavaScript("document.querySelector('#sample').textContent"), 'Preview · Sample');
     assert.match(await p.webContents.executeJavaScript('document.body.innerText'),/Example startup time\s+27 seconds/);
-    assert.ok(!fs.existsSync(marker));
+    assert.ok(!fs.existsSync(marker)); assert.ok(!fs.existsSync(trace));
     await snap('tweaks-startup-preview-real', p);
     await p.webContents.executeJavaScript("document.querySelector('#open').click(); void 0");
     await until(() => !pop(), 'review app opened and preview closed');
@@ -72,7 +86,9 @@ app.on('will-quit', (e) => {
     finish(); return app.exit(process.exitCode);
   }
   const p = await until(() => pop()?.isVisible() && pop(), 'sign-in card shown');
-  assert.equal(fs.readFileSync(marker,'utf8'),'98765');
+  const seen = JSON.parse(fs.readFileSync(marker,'utf8'));
+  assert.equal(seen.identity, require('../lib/boot').popupIdentity(winBoot,actualSession));
+  assert.equal(JSON.parse(fs.readFileSync(trace,'utf8')).phase, mode==='fresh' ? 'shownWithReading' : 'shownNoReading');
   const text = await p.webContents.executeJavaScript('document.body.innerText');
   if (mode === 'fresh') {
     assert.match(text,/(?:٢٩|29) ثانية/);

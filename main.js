@@ -10,7 +10,10 @@ const startup = require('./lib/startup');
 const apps = require('./lib/apps');
 const system = require('./lib/system');
 const updater = require('./lib/updater');
-const registry = require('./lib/registry');
+const registry = require('./lib/registry-review');
+const legacyRegistry = require('./lib/registry');
+const tempReview = require('./lib/temp-review');
+const tune = require('./lib/tune');
 const tools = require('./lib/tools');
 const pawnio = require('./lib/pawnio');
 const netdiag = require('./lib/netdiag');
@@ -41,6 +44,7 @@ function logLine(o) { try { fs.appendFileSync(logFile(), JSON.stringify(o) + '\n
 
 let mainWin = null;
 let lastScan = new Map();
+const manualTemp = new Set(['user_temp', 'win_temp']);
 let lastBig = [];
 let lastRelease = null;
 const prog = (p) => send('job:progress', p);
@@ -56,8 +60,8 @@ app.on('second-instance', (_e, argv) => {
 });
 
 async function autoClean() {
-  const { items, store } = await cleaner.scan(['clean']);
-  const ids = items.filter((i) => i.safety === 'safe').map((i) => i.id);
+  const { items, store } = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates', ...manualTemp] });
+  const ids = items.filter((i) => i.safety === 'safe' && !manualTemp.has(i.id)).map((i) => i.id);
   const r = await cleaner.clean(ids, store, { log: (o) => logLine({ ...o, auto: true }) });
   logLine({ t: Date.now(), auto: true, summary: { freed: r.freed, deleted: r.deleted, skipped: r.skipped } });
 }
@@ -154,7 +158,19 @@ function createWindow() {
 // ---- Boot popup (opt-in, separate per-user sign-in helper) ----
 let popWin = null;
 const shownBoot = () => path.join(dataDir(), 'boot-popup-shown');
-function lastShownBoot() { try { return fs.readFileSync(shownBoot(), 'utf8').trim(); } catch (_) { return null; } }
+function lastShownBoot() {
+  try {
+    const saved = fs.readFileSync(shownBoot(), 'utf8').trim();
+    if (/^\d+$/.test(saved)) return { bootId: saved, identity: null }; // migrate v0.3.13 marker
+    return JSON.parse(saved);
+  } catch (_) { return null; }
+}
+const bootTraceFile = () => path.join(dataDir(), 'boot-popup-status.json');
+function recordBootTrace(phase) {
+  try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(bootTraceFile(), JSON.stringify({ phase, at: Date.now() })); } catch (_) {}
+}
+function readBootTrace() { try { return JSON.parse(fs.readFileSync(bootTraceFile(), 'utf8')); } catch (_) { return null; } }
+
 function showBootCard({ secs = null, preview = false, onShown = () => {} } = {}) {
   if (popWin && !popWin.isDestroyed()) return true;
   const s = readSettings();
@@ -174,32 +190,34 @@ function showBootCard({ secs = null, preview = false, onShown = () => {} } = {})
   w.once('ready-to-show', () => w.showInactive());
   w.once('show', () => { visible = true; startWhenReady(); });
   w.on('closed', () => { if (popWin === w) popWin = null; if (POPUP) app.quit(); });
-  w.loadFile(path.join(__dirname, 'renderer', 'boot.html'), { search: qs.toString() }).catch(() => { if (!w.isDestroyed()) w.close(); });
+  w.loadFile(path.join(__dirname, 'renderer', 'boot.html'), { search: qs.toString() }).catch(() => { if (!preview) recordBootTrace('windowFailed'); if (!w.isDestroyed()) w.close(); });
   return true;
 }
 async function runBootPopup() {
   const enabled = () => win.isWin && readSettings().bootPopup;
   if (!enabled()) { app.quit(); return; }
+  recordBootTrace('started');
   const info = await boot.waitForBoot({ isEnabled: enabled, lastShown: lastShownBoot() });
-  if (!info || !enabled()) { app.quit(); return; }
-  // Claim this boot across overlapping helper launches. Ignore an abandoned lock
+  if (!info || !enabled()) { if (enabled() && !info) recordBootTrace('alreadyShown'); app.quit(); return; }
+  // Claim this sign-in across overlapping helper launches. Ignore an abandoned lock
   // after three minutes; don't record the card as seen until the window shows.
-  const lock = path.join(dataDir(), 'boot-popup-' + (info.bootId || 'unknown') + '.lock');
+  const lock = path.join(dataDir(), 'boot-popup-' + (info.identity || 'unknown') + '.lock');
   fs.mkdirSync(dataDir(), { recursive: true });
   try {
     if (Date.now() - fs.statSync(lock).mtimeMs > 180000) fs.unlinkSync(lock);
   } catch (_) {}
   try { fs.writeFileSync(lock, '', { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') { app.quit(); return; } throw e; }
   app.once('will-quit', () => { try { fs.unlinkSync(lock); } catch (_) {} });
-  if (info.bootId && lastShownBoot() === info.bootId) { app.quit(); return; }
+  if (info.identity && lastShownBoot()?.identity === info.identity) { recordBootTrace('alreadyShown'); app.quit(); return; }
   showBootCard({ secs: info.secs, onShown: () => {
-    if (info.bootId) fs.writeFileSync(shownBoot(), info.bootId);
+    recordBootTrace(info.secs == null ? 'shownNoReading' : 'shownWithReading');
+    if (info.identity || info.bootId) fs.writeFileSync(shownBoot(), JSON.stringify({ bootId: info.bootId, identity: info.identity }));
   } });
 }
 
 app.whenReady().then(async () => {
   if (process.argv.includes('--auto-clean')) { try { await autoClean(); } catch (e) {} app.quit(); return; }
-  if (POPUP) { runBootPopup().catch(() => { logLine({ t: Date.now(), bootPopup: 'helperFailed' }); app.quit(); }); return; }
+  if (POPUP) { runBootPopup().catch(() => { recordBootTrace('windowFailed'); logLine({ t: Date.now(), bootPopup: 'helperFailed' }); app.quit(); }); return; }
   const fdItems = fdargs.parse(process.argv);
   if (fdItems.length) { openFd(fdItems); setTimeout(async () => { try { const st = readSettings(); if (st.fdCtx) await shred.ctxSet(true, process.execPath, ctxLabels()); } catch (e) {} }, 4000); return; } // right-click start: no main window
   createWindow();
@@ -243,12 +261,12 @@ h('sys:relaunchAdmin', async () => {
 
 h('clean:scan', async (groups, only) => {
   const g = Array.isArray(groups) && groups.every((x) => ['clean', 'privacy'].includes(x)) ? groups : ['clean'];
-  const { items, store } = await cleaner.scan(g, (p) => send('clean:progress', p), process.env, { skip: only ? [] : ['duplicates'], only: only || undefined });
+  const { items, store } = await cleaner.scan(g, (p) => send('clean:progress', p), process.env, { skip: only ? [...manualTemp] : ['duplicates', ...manualTemp], only: only || undefined });
   for (const [k, v] of store) lastScan.set(k, v);
   return items;
 });
 h('clean:run', async (ids) => {
-  const valid = cleaner.buildTargets().map((t) => t.id).filter((x) => x !== 'duplicates'); // duplicates go through dup:delete (per-file choice)
+  const valid = cleaner.buildTargets().map((t) => t.id).filter((x) => x !== 'duplicates' && !manualTemp.has(x)); // duplicates go through dup:delete (per-file choice)
   const sel = (ids || []).filter((x) => valid.includes(x));
   const r = await cleaner.clean(sel, lastScan, { trash: (p) => shell.trashItem(p), log: logLine });
   logLine({ t: Date.now(), summary: { freed: r.freed, deleted: r.deleted, skipped: r.skipped }, ids: sel });
@@ -258,6 +276,46 @@ h('clean:run', async (ids) => {
 h('clean:reveal', (p) => { for (const f of lastScan.values()) if (f.some((x) => x.path === p)) { shell.showItemInFolder(p); return true; } return false; });
 h('clean:log', () => { try { return fs.readFileSync(logFile(), 'utf8').trim().split('\n').slice(-200).map((l) => JSON.parse(l)).filter((x) => x.summary).slice(-20); } catch (e) { return []; } });
 
+let tempSnaps = new Map(), tempBusy = false;
+h('temp:scan', async (scope) => {
+  if (!win.isWin || !['user', 'windows'].includes(scope)) return { error: 'twTempRoot' };
+  if (tempBusy) return { error: 'twBusy' };
+  tempBusy = true; tempSnaps.delete(scope);
+  try {
+    if (scope === 'windows' && !await win.isAdmin()) return { error: 'needsAdmin' };
+    const r = await tempReview.scan(tempReview.target(scope));
+    if (r.error) return r;
+    const token = crypto.randomUUID();
+    tempSnaps.set(scope, { ...r, token, expires: Date.now() + 10 * 60000 });
+    const { bytes, recent, unreadable, protectedCount, partial } = r;
+    return { token, bytes, recent, unreadable, protectedCount, partial, count: r.files.size };
+  } finally { tempBusy = false; }
+});
+h('temp:details', (scope, token, offset) => {
+  const r = tempSnaps.get(scope);
+  if (!r || r.token !== token || r.expires < Date.now() || !Number.isSafeInteger(offset) || offset < 0) return { error: 'twRescan' };
+  return { count: r.files.size, items: [...r.files.values()].slice(offset, offset + 35).map(({ file, bytes, modified }) => ({ file, bytes, modified })) };
+});
+h('temp:clean', async (chosen) => {
+  if (tempBusy) return { error: 'twBusy' };
+  if (!Array.isArray(chosen) || !chosen.length || chosen.length > 2 || new Set(chosen.map((x) => x.scope)).size !== chosen.length) return { error: 'twRescan' };
+  const jobs = chosen.map((x) => ({ ...x, r: tempSnaps.get(x.scope) }));
+  if (jobs.some(({ r, token }) => !r?.files.size || r.token !== token || r.expires < Date.now())) return { error: 'twRescan' };
+  tempBusy = true;
+  try {
+    if (jobs.some(({ scope }) => scope === 'windows') && !await win.isAdmin()) return { error: 'needsAdmin' };
+    for (const { scope } of jobs) tempSnaps.delete(scope);
+    const result = { deleted: 0, bytes: 0, changed: 0, unreadable: 0, locked: 0, protectedCount: 0, missing: 0 };
+    for (const { r } of jobs) {
+      const part = await tempReview.clean(r, [...r.files.keys()]);
+      for (const k of Object.keys(result)) result[k] += part[k];
+    }
+    logLine({ t: Date.now(), manualTemp: result });
+    return { result };
+  } finally { tempBusy = false; }
+});
+
+
 h('tray:set', async (o) => {
   const cur = readSettings(); const next = { ...cur, trayAsked: true };
   if ('tray' in o) next.tray = !!o.tray;
@@ -266,11 +324,11 @@ h('tray:set', async (o) => {
   const saved = { ...readSettings(), tray: next.tray, trayAsked: true, trayStart: next.trayStart };
   writeSettings(saved); ensureTray(saved.tray); return { ok: true, settings: saved };
 });
-h('boot:status', async () => ({ status: await boot.registration(process.execPath) }));
+h('boot:status', async () => ({ status: await boot.registration(process.execPath), trace: readBootTrace() }));
 h('boot:set', async (on) => {
   const result = await boot.setRegistration(process.execPath, !!on);
   if (result.ok) writeSettings({ ...readSettings(), bootPopup: !!on });
-  return result;
+  return { ...result, trace: readBootTrace() };
 });
 h('boot:preview', () => POPUP ? false : showBootCard({ secs: 27, preview: true }));
 ipcMain.handle('boot:open', (e) => {
@@ -425,8 +483,8 @@ h('open:logs', () => shell.openPath(dataDir()));
 let pbStore = null;
 const pbCtx = () => fixes.realCtx({
   startupList: () => startup.list(), startupSuggest: async () => boot.suggest(await startup.list()), startupSet: (id, en) => startup.setEnabled(id, en), sysInfo: () => system.info(),
-  cleanScan: async () => { const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates'] }); pbStore = r.store; return { size: r.items.filter((i) => i.safety === 'safe').reduce((a, i) => a + i.size, 0), ids: r.items.filter((i) => i.safety === 'safe').map((i) => i.id) }; },
-  cleanRun: async () => { const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates'] }); const ids = r.items.filter((i) => i.safety === 'safe').map((i) => i.id); return cleaner.clean(ids, r.store, { trash: (p) => shell.trashItem(p), log: logLine }); }
+  cleanScan: async () => { const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates'] }); pbStore = r.store; return { size: r.items.filter((i) => i.safety === 'safe').reduce((a, i) => a + i.size, 0), ids: r.items.filter((i) => i.safety === 'safe' && !manualTemp.has(i.id)).map((i) => i.id) }; },
+  cleanRun: async () => { const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates', ...manualTemp] }); const ids = r.items.filter((i) => i.safety === 'safe' && !manualTemp.has(i.id)).map((i) => i.id); return cleaner.clean(ids, r.store, { trash: (p) => shell.trashItem(p), log: logLine }); }
 });
 h('pb:list', () => fixes.list());
 h('pb:check', (id) => fixes.check(String(id), pbCtx()));
@@ -445,20 +503,45 @@ h('pb:fix', async (id) => {
 });
 
 // ---- registry cleaner ----
-let lastReg = [];
-h('reg:scan', async () => { const r = await registry.scan(); lastReg = r.items; return r; });
-h('reg:clean', async (ids) => {
-  const sel = lastReg.filter((x) => (ids || []).includes(x.id));
-  if (!sel.length) return { done: 0, failed: 0 };
-  prog({ text: 'Creating a restore point...', pct: 0 });
-  const rp = await system.createRestorePoint();
-  const r = await registry.clean(sel, dataDir(), (p) => prog({ text: p.text, pct: 0.1 + 0.9 * p.pct }));
-  lastReg = lastReg.filter((x) => !(ids || []).includes(x.id));
-  logLine({ t: Date.now(), registry: { removed: r.done, failed: r.failed, restorePoint: !!(rp && rp.ok) } });
-  return { ...r, restorePoint: !!(rp && rp.ok) };
+let regSnapshot = null, regBusy = false;
+h('reg:scan', async () => {
+  if (regBusy) return { error: 'twBusy' };
+  regBusy = true; regSnapshot = null;
+  try {
+    const r = await registry.scan();
+    if (r.error) return r;
+    regSnapshot = { ...r, token: crypto.randomUUID(), expires: Date.now() + 15 * 60000 };
+    return { token: regSnapshot.token, partial: r.partial, items: r.items.map(({ id, name, detail, key, cat, eligible }) => ({ id, name, detail, key, cat, eligible })) };
+  } finally { regBusy = false; }
 });
-h('reg:backups', () => registry.listBackups(dataDir()));
-h('reg:restore', (id) => registry.restore(String(id), dataDir()));
+h('reg:clean', async (request) => {
+  if (regBusy) return { error: 'twBusy' };
+  if (!regSnapshot || request?.token !== regSnapshot.token || regSnapshot.expires < Date.now() || !Array.isArray(request.ids) || !request.ids.length || request.ids.length > 25 || new Set(request.ids).size !== request.ids.length) return { error: 'twRescan' };
+  const snap = regSnapshot;
+  const sel = request.ids.map((id) => snap.items.find((x) => x.id === id && x.eligible));
+  if (sel.some((x) => !x)) return { error: 'twRescan' };
+  regBusy = true;
+  try {
+    if (!(await win.isAdmin())) return { error: 'needsAdmin' };
+    prog({ text: 'Creating a restore point...', pct: 0 });
+    const rp = await system.createCleanupRestorePoint('registry');
+    if (!rp?.ok) return { error: 'restorePointRequired' };
+    regSnapshot = null;
+    const results = await registry.remove(sel, snap.scope, dataDir());
+    logLine({ t: Date.now(), registry: { removed: results.filter((x) => x.status === 'removed').length, skipped: results.filter((x) => x.status !== 'removed').length, restorePoint: true } });
+    return { results };
+  } finally { regBusy = false; }
+});
+h('reg:backups', async () => ({ items: await registry.list(dataDir()), legacy: legacyRegistry.listBackups(dataDir()).length }));
+h('reg:legacyFolder', async () => {
+  if (!legacyRegistry.listBackups(dataDir()).length) return false;
+  return (await shell.openPath(path.join(dataDir(), 'reg-backups'))) === '';
+});
+h('reg:restore', async (id) => {
+  if (regBusy) return { error: 'twBusy' };
+  regBusy = true;
+  try { return await registry.restore(dataDir(), id); } finally { regBusy = false; }
+});
 
 // ---- tools ----
 const cache = new Map();
@@ -478,7 +561,8 @@ h('sw:list', () => tools.wingetList());
 h('sw:upgrade', (id) => tools.wingetUpgrade(String(id), prog));
 h('ctx:list', (force) => cached('ctx', () => tools.ctxList(), !!force));
 h('ctx:set', async (c, b) => { const r = await tools.ctxSet(dataDir(), String(c), !!b); if (r.ok) cache.delete('ctx'); return r; });
-h('health:list', (force) => cached('health', () => tools.diskHealth(), !!force));
+h('health:list', (force) => cached('health2', async () => { const r = await tune.driveHealth(); if (r.error) setImmediate(() => cache.delete('health2')); return r; }, !!force));
+h('startup:inventory', async () => { const [inventory, phases] = await Promise.all([tune.startupInventory(), boot.bootInfo(8000, true)]); return { ...inventory, phases }; });
 h('net:info', () => tools.netInfo());
 h('net:dns', (p) => tools.dnsSet(dataDir(), String(p)));
 h('net:reset', () => tools.netReset(prog));
@@ -570,9 +654,31 @@ h('guard:qdelete', (id) => guard.qdelete(dataDir(), String(id)));
 h('net:flush', () => tools.dnsFlush());
 h('net:diag', () => netdiag.run((p) => send('net:progress', p)));
 h('net:diagStop', () => netdiag.abort());
-let mapRoots = new Set();
-h('map:scan', async (dir) => { const r = await tools.diskMap(String(dir || 'C:\\')); if (r.items) r.items.forEach((i) => mapRoots.add(i.path)); return r; });
-h('map:reveal', (p) => { if (mapRoots.has(p)) { shell.openPath(p); return true; } return false; });
+const mapChoices = new Set();
+let mapBusy = false, mapResults = new Set();
+h('map:volumes', async () => {
+  const r = await tune.volumes();
+  for (const v of r.items || []) mapChoices.add(v.root);
+  return r;
+});
+h('map:pick', async () => {
+  const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'] });
+  const picked = r.filePaths[0];
+  if (r.canceled || !/^[A-Z]:\\/i.test(picked || '')) return null;
+  mapChoices.add(picked); return picked;
+});
+h('map:scan', async (dir) => {
+  if (mapBusy) return { error: 'twBusy' };
+  if (!mapChoices.has(dir) && !mapResults.has(dir)) return { error: 'twMapReadFailed' };
+  mapBusy = true;
+  try {
+    const r = await tune.scanSpace(dir);
+    if (!r.error) { mapChoices.add(r.dir); mapResults = new Set([r.dir, ...r.items.map((x) => x.path)]); r.tiles = tune.tiles([...r.items.slice(0, 11), { name: '', group: 'other', size: r.other + r.items.slice(11).reduce((sum, x) => sum + x.size, 0) }, { name: '', group: 'files', size: r.filesHere }]); }
+    return r;
+  } finally { mapBusy = false; }
+});
+h('map:reveal', async (p) => (mapResults.has(p) && (await shell.openPath(p)) === ''));
+
 h('wipe:start', (l) => tools.wipeStart(String(l), (code) => send('wipe:done', code)));
 h('wipe:stop', () => tools.wipeStop());
 h('wipe:running', () => tools.wipeRunning());
