@@ -16,10 +16,11 @@ function h(tag, attrs, ...kids) {
 }
 function fmt(b) { if (b >= 1073741824) return (b / 1073741824).toFixed(1) + ' GB'; if (b >= 1048576) return Math.round(b / 1048576) + ' MB'; if (b >= 1024) return Math.round(b / 1024) + ' KB'; return b + ' B'; }
 function toast(msg, ms = 4500) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), ms); }
-function confirmBox(text, extra = [], okLabel) {
+function confirmBox(text, extra, okLabel, danger = false) {
+  if (typeof okLabel !== 'string' || !okLabel.trim()) throw new TypeError('Confirmation needs an action label');
   return new Promise((res) => {
     $('#modalBody').replaceChildren(h('p', {}, text), ...extra.map((x) => h('p', { class: 'muted' }, x)));
-    $('#modalBtns').replaceChildren(h('button', { class: 'sec', onclick: () => { $('#modal').hidden = true; res(false); } }, T('cancel')), h('button', { onclick: () => { $('#modal').hidden = true; res(true); } }, okLabel || T('yes')));
+    $('#modalBtns').replaceChildren(h('button', { class: 'sec', onclick: () => { $('#modal').hidden = true; res(false); } }, T('cancel')), h('button', { class: danger ? 'danger' : '', onclick: () => { $('#modal').hidden = true; res(true); } }, okLabel));
     $('#modal').hidden = false;
   });
 }
@@ -247,7 +248,7 @@ function cleanList(groups, container, state2) {
     const notes = [];
     if (ids.some((id) => items().find((i) => i.id === id).safety === 'review' && id !== 'recycle')) notes.push(T('trashNote'));
     if (ids.includes('recycle')) notes.push(T('recycleNote'));
-    if (!(await confirmBox(T('confirmClean') + ' (' + fmt(sum()) + ')', notes))) return;
+    if (!(await confirmBox(T('confirmClean') + ' (' + fmt(sum()) + ')', notes, T('cleanSelected')))) return;
     btn.disabled = true; btn.textContent = T('analyzing');
     const r = await call('clean:run', ids);
     if (r.error) toast(r.error); else toast(T('cleanedDone') + ': ' + T('freed') + ' ' + fmt(r.freed) + ', ' + r.deleted + ' ' + T('files') + ', ' + r.skipped + ' ' + T('skipped'), 9000);
@@ -294,7 +295,7 @@ function privacy(m) {
   const out = h('div', { class: 'list' });
   let picked = [];
   const go2 = h('button', { class: 'danger', disabled: true, onclick: async () => {
-    if (!(await confirmBox(T('shredConfirm'), picked))) return;
+    if (!(await confirmBox(T('shredConfirm'), picked, T('fdWipeBtn'), true))) return;
     const r = await runJob(T('shredTitle'), () => call('shred:run', picked)); if (!r) return; toast(T('shredded') + ': ' + r.n + (r.failed ? '  |  ' + T('failed') + ': ' + r.failed : ''), r.failed ? 9000 : undefined); picked = []; out.replaceChildren(); go2.disabled = true;
   } }, T('shredTitle'));
   m.append(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { picked = await call('shred:pick'); out.replaceChildren(...picked.map((p) => h('div', { class: 'item' }, p))); go2.disabled = !picked.length; } }, T('pickFiles')), go2), out);
@@ -332,7 +333,7 @@ async function optimize(m) {
       h('div', { class: 'row' },
         h('button', { onclick: async () => {
           const ids = list.filter((t) => state.optSel[t.id] && !t.applied).map((t) => t.id); if (!ids.length) return;
-          if (!(await confirmBox(T('applySel') + ' (' + ids.length + ')?'))) return;
+          if (!(await confirmBox(T('applySel') + ' (' + ids.length + ')?', [], T('applySel')))) return;
           const r = await call('opt:apply', ids);
           const bad = (r || []).filter((x) => !x.ok).length; toast(bad ? bad + ' ' + T('mFailedN') : T('ok'));
           state.optSel = {}; state.dash = null; go('optimize');
@@ -364,7 +365,7 @@ async function startup(m) {
       h('div', { class: 'row', style: 'margin-top:10px' },
         h('button', { onclick: async () => {
           const ids = sg.filter((e) => pick[e.id]).map((e) => e.id); if (!ids.length) return;
-          if (!(await confirmBox(T('sugConfirm') + ' (' + ids.length + ')', sg.filter((e) => pick[e.id]).map((e) => e.name)))) return;
+          if (!(await confirmBox(T('sugConfirm') + ' (' + ids.length + ')', sg.filter((e) => pick[e.id]).map((e) => e.name), T('confirmStartupOff')))) return;
           done = []; for (const id of ids) { const ok = await call('startup:set', id, false); if (ok && !ok.error) done.push(id); }
           state.dash = null; msg.textContent = T('sugDone') + ': ' + done.length + (done.length < ids.length ? ' (' + T('needsAdmin') + ')' : '');
           if (done.length) { undo.hidden = false; }
@@ -415,7 +416,7 @@ async function apps(m) {
       }
       async function removeSel() {
         const ids = [...sel]; if (!ids.length) { toast(T('lo_pick')); return; }
-        if (!(await confirmBox(T('lo_confirm').replace('{n}', ids.length)))) return;
+        if (!(await confirmBox(T('lo_confirm').replace('{n}', ids.length), [], T('lo_remove')))) return;
         card.replaceChildren(h('h3', {}, name), h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ' + T('lo_removing')));
         const x = await call('lo:clean', ids);
         if (x.error) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, x.error === 'restorePointRequired' ? T('lo_rpRequired') : x.error), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
@@ -464,7 +465,7 @@ async function apps(m) {
       return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  '))),
         h('span', { class: 'sz' }, a.sizeKB ? fmt(a.sizeKB * 1024) : ''),
         wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
-          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?')) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T('failed')); return; } state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
+          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T('failed')); return; } state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
     }));
     if (!f.length && !readFailed) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
     if (readFailed) out.prepend(h('p', { class: 'wr', role: 'status' }, T('appsReadFailed')));
@@ -490,7 +491,7 @@ async function disk(m) {
     const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ' + fmt(shown.reduce((x, f) => x + f.size, 0)));
     out.replaceChildren(tot, ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
       h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
-      h('button', { class: 'danger', onclick: async (e) => { const target = e.currentTarget; if (await confirmBox(T('toBin') + '?', [f.path])) { const ok = await call('disk:trash', f.path); if (ok === true) target.closest('.item')?.remove(); else toast(T('failed')); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
+      h('button', { class: 'danger', onclick: async (e) => { const target = e.currentTarget; if (await confirmBox(T('toBin') + '?', [f.path], T('toBin'))) { const ok = await call('disk:trash', f.path); if (ok === true) target.closest('.item')?.remove(); else toast(T('failed')); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
   }
   let bigKind = '';
   const kindSel = h('select', { onchange: (e) => { bigKind = e.target.value; go2(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v }, t)));
@@ -505,7 +506,7 @@ async function restore(m) {
   m.append(h('div', { class: 'row' },
     h('button', { onclick: async (e) => { e.target.disabled = true; const r = await call('restore:create'); toast(r.ok ? T('rpDone') : T('rpFail') + (r.msg ? ': ' + r.msg : ''), 9000); e.target.disabled = false; load(); } }, T('createRP')),
     h('button', { class: 'sec', onclick: () => call('restore:open') }, T('openRP'))),
-    h('div', { class: 'card', style: 'margin:14px 0' }, h('h3', {}, T('undoCount') + ': ' + (typeof cnt === 'number' ? cnt : 0)), h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('undoAll') + '?')) { const r = await call('opt:undoAll'); toast(r && r.ok ? 'OK' : T('failed') + ' (' + ((r && r.failed) || 0) + ')', r && r.ok ? undefined : 9000); go('restore'); } } }, T('undoAll'))),
+    h('div', { class: 'card', style: 'margin:14px 0' }, h('h3', {}, T('undoCount') + ': ' + (typeof cnt === 'number' ? cnt : 0)), h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('undoAll') + '?', [], T('undoAll'))) { const r = await call('opt:undoAll'); toast(r && r.ok ? 'OK' : T('failed') + ' (' + ((r && r.failed) || 0) + ')', r && r.ok ? undefined : 9000); go('restore'); } } }, T('undoAll'))),
     h('h3', {}, T('rpList')), rp);
   async function load() {
     const l = await call('restore:list');
@@ -601,12 +602,42 @@ async function settings(m) {
         return h('div', {}, h('label', { class: 'row' }, kp, T('trayKeep')), h('label', { class: 'row' }, st, T('trayStart'))); })(),
       h('p', { class: 'muted', style: 'font-size:12px' }, T('trayNote'))),
     h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('pioSetTitle')), pioSettings()),
-    h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('bootTitle')),
-      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: !!s.bootPopup, onchange: async (e) => { const ok = await call('boot:set', e.target.checked); if (ok === true) state.boot.settings.bootPopup = e.target.checked; else { e.target.checked = !e.target.checked; toast(T('failed')); } } }), T('bootOpt')),
-      h('p', { class: 'muted', style: 'font-size:12px' }, T('bootNote'))),
+    bootSettings(s),
     h('div', { class: 'card' }, h('h3', {}, T('about')), h('p', {}, 'B+ Windows Tweaks ' + state.boot.version + '  |  Bplus Software'), h('p', { class: 'muted' }, T('developedBy') + ' Basem Helmy (أبو عمر)  |  basem.sadoun@gmail.com'), h('p', { class: 'muted' }, T('fatherPrayer')),
       h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'mailto:basem.sadoun@gmail.com') }, T('contactMail')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://www.facebook.com/share/1Dc1WUNHUF/') }, T('facebookPage')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://youtube.com/@basem.sadoun') }, T('youtubeCh'))),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software') }, T('githubPage')), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')))));
+}
+
+function bootSettings(s) {
+  let generation = 0;
+  const status = h('p', { class: 'muted', role: 'status' });
+  const preview = h('button', { class: 'sec', onclick: async () => { if (await call('boot:preview') !== true) toast(T('failed')); } }, T('bootPreview'));
+  const repair = h('button', { class: 'sec', hidden: true, onclick: () => setBoot(true) }, T('bootRepair'));
+  const enabled = h('input', { type: 'checkbox', checked: !!s.bootPopup, disabled: !state.boot.isWin, onchange: (e) => setBoot(e.target.checked) });
+  const keys = { registered: 'bootStatusRegistered', disabled: 'bootStatusDisabled', missing: 'bootStatusMissing', mismatch: 'bootStatusMismatch', unknown: 'bootStatusUnknown' };
+  const paint = (result) => {
+    status.textContent = T(!state.boot.isWin ? 'bootStatusNotWindows' : !s.bootPopup ? 'bootStatusOff' : keys[result] || 'bootStatusUnknown');
+    repair.hidden = !s.bootPopup || !['missing','mismatch'].includes(result);
+  };
+  async function setBoot(on) {
+    const current = ++generation;
+    enabled.disabled = repair.disabled = true;
+    let result;
+    try { result = await call('boot:set', on); } catch (_) { result = { ok: false, status: 'unknown' }; }
+    if (current !== generation) return;
+    if (result && result.ok) { s.bootPopup = on; state.boot.settings.bootPopup = on; }
+    else toast(T('failed'));
+    enabled.checked = !!s.bootPopup; enabled.disabled = repair.disabled = false;
+    paint(result?.status);
+  }
+  if (state.boot.isWin && s.bootPopup) {
+    status.textContent = T('bootStatusChecking');
+    const current = ++generation;
+    call('boot:status').then((r) => { if (current === generation) paint(r?.status); }).catch(() => { if (current === generation) paint('unknown'); });
+  } else paint(null);
+  return h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('bootTitle')),
+    h('label', { class: 'row' }, enabled, T('bootOpt')),
+    h('p', { class: 'muted' }, T('bootNote')), status, h('div', { class: 'row' }, preview, repair));
 }
 
 $('#navSettings').addEventListener('click', e => { e.preventDefault(); go('settings'); });
