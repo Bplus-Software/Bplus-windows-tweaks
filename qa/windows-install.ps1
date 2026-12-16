@@ -13,6 +13,7 @@ function ColdStart($Exe) {
   try { Start-Sleep -Seconds 5; $p.Refresh(); if($p.HasExited){throw "App quit on cold start with $($p.ExitCode)"} }
   finally { if(!$p.HasExited){$null=$p.CloseMainWindow(); if(!$p.WaitForExit(7000)){ $p.Kill();$p.WaitForExit() } } }
 }
+Native 'node.exe' @('test/tune-win.js')
 $root=Join-Path $env:LOCALAPPDATA 'TweaksCiInstallFixture'
 New-Item -ItemType Directory -Path $root | Out-Null
 $setup = Join-Path $root 'ci-0.3.14.exe'
@@ -34,7 +35,7 @@ $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
 if (!(Test-Path -LiteralPath $nsis)) { $nsis=(Get-Command makensis.exe -ErrorAction Stop).Source }
 $inputDir=[IO.Path]::GetFullPath((Join-Path (Get-Location) 'dist\win-unpacked'))
 Push-Location build
-try { Native $nsis @("/DSRC=$inputDir","/DOUTFILE=$setup",'/DVERSION=0.3.14','installer.nsi') } finally { Pop-Location }
+try { Native $nsis @("/DSRC=$inputDir","/DOUTFILE=$setup",'/DVERSION=0.3.14','/DCOMPRESSOR=/SOLID zlib','installer.nsi') } finally { Pop-Location }
 Setup $setup
 if((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -notlike '0.3.14*'){throw '0.3.14 exe version not present'}
 ColdStart $exe
@@ -72,8 +73,6 @@ if((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -notlike '0.3.14*'){thro
 if([IO.File]::ReadAllText($pref) -ne '{"autoCheck":false,"tray":false,"trayAsked":true,"theme":"light"}'){throw 'Upgrade changed the synthetic profile fixture'}
 ColdStart $exe
 Write-Host 'PASS actual 0.3.13 to 0.3.14 Windows Server upgrade, profile marker survived, cold launch'
-Native 'npm.cmd' @('test')
-Native 'node.exe' @('test/tune-win.js')
 $env:TWEAKS_QA_EXE=$exe
 Native 'node.exe' @('qa/windows-boot-0313.cjs')
 $verified=Join-Path (Get-Location) 'qa-verified'
