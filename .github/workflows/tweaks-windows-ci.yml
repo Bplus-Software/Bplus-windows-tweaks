@@ -1,4 +1,4 @@
-name: Tweaks 0.3.9 Windows test only
+name: Tweaks 0.3.13 Windows validation
 on:
   push:
     branches: [test/windows-tweaks-0.3.9]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   win-x64:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,3 +27,10 @@ jobs:
       - name: Build, install and upgrade using a disposable profile
         shell: powershell
         run: ./qa/windows-install.ps1
+      - name: Retain tested installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: tweaks-0.3.13-verified
+          path: qa-verified/*
+          if-no-files-found: error
+          retention-days: 1
