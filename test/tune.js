@@ -31,6 +31,13 @@ async function main() {
     const ahead = Date.now() + 3 * 86400000;
     await fs.utimes(f4, ahead/1000, ahead/1000);
     assert.equal(temp.target('user', { LOCALAPPDATA:d, TEMP:outside }, path), null);
+    const W = path.win32, alias = 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp', standard = 'C:\\Users\\Runner Account\\AppData\\Local\\Temp';
+    const wapi = {lstat:async () => ({isDirectory:() => true,isSymbolicLink:() => false}),realpath:async (x) => x===alias ? standard : x,opendir:async () => (async function*(){})()};
+    const tw = temp.target('user',{LOCALAPPDATA:W.dirname(standard),TEMP:alias},W);
+    assert.equal((await temp.scan(tw,{api:wapi,P:W})).t.root,standard);
+    assert.equal((await temp.scan({...tw,requested:'C:\\Users\\Other\\Temp'},{api:wapi,P:W})).error,'twTempRoot');
+    assert.equal((await temp.scan(tw,{api:{...wapi,lstat:async(p)=>({isDirectory:()=>true,isSymbolicLink:()=>p.endsWith('RUNNER~1')})},P:W})).error,'twTempRoot');
+
     const target = temp.target('user', { LOCALAPPDATA:d, TEMP:root }, path);
     const r = await temp.scan(target, { now: () => ahead });
     assert.equal(r.files.size, 3); assert.equal(r.recent, 1); assert.equal(r.protectedCount, 2);
