@@ -40,5 +40,6 @@ app.whenReady().then(async () => {
   console.log('PASS Windows Startup UI: real HKCU list, Task Scheduler and automatic services. Source-only; no installer built, uploaded or executed.');
 }).catch(err=>{ console.error(err); process.exitCode=1; }).finally(async()=>{
   if(created && (!await win.regDelete(key,name) || await win.regGet(key,name)!==null)){ console.error('Fixture registry cleanup failed'); process.exitCode=1; }
+  if(!process.exitCode) console.log('PASS fixture cleanup and native smoke completion');
   app.exit(process.exitCode || 0);
 });
