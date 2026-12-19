@@ -32,7 +32,13 @@ async function main() {
     await fs.mkdir(fixtureFolder); madeFolder = true;
     await fs.writeFile(present, 'synthetic text, never executed', { flag:'wx' });
     assert.equal(await addKey(root), true); madeKey = true;
-    for (const k of ['RunFixture','EmptyFixture','CacheFixture','AppsFixture','UninstallFixture','OpenWithFixture']) assert.equal(await addKey(root+'\\'+k),true);
+    for (const k of ['RunFixture','EmptyFixture','CacheFixture','AppsFixture','UninstallFixture','OpenWithFixture']) {
+      const child = root+'\\'+k;
+      assert.equal(await addKey(child),true);
+      // reg.exe can create an actual default value with an otherwise empty key.
+      // Remove that value only inside the new fixture so empty really means no values.
+      await reg('delete',child,'/ve','/f');
+    }
     assert.equal(await put(root+'\\RunFixture', fixtureName,'REG_SZ',gone),true);
     assert.equal(await put(root+'\\RunFixture', presentName,'REG_SZ',present),true);
     assert.equal(await put(root+'\\RunFixture', 'BplusSyntheticExpand','REG_EXPAND_SZ','%BPLUS_CLEANER_QA_UNKNOWN%\\skip.exe'),true);
