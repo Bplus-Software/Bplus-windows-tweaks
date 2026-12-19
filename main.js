@@ -377,24 +377,45 @@ h('startup:list', async () => (await startup.list()).filter((e) => !boot.isPopup
 h('startup:set', (id, en) => startup.setEnabled(id, !!en));
 h('apps:list', () => apps.list());
 h('apps:uninstall', (id) => apps.uninstall(id));
-// ---- leftovers of a removed program: scan after the uninstaller finished, remove only what the user ticks ----
-let loItems = new Map();
+// ---- leftovers of a removed program: each review owns its exact scanned items ----
+const loScans = new Map();
+let loCleaning = false;
+function sameLoName(a, b) { return String(a).trim().toLowerCase() === String(b).trim().toLowerCase(); }
+async function confirmLoRemoved(meta) {
+  const current = await apps.list();
+  if (!Array.isArray(current)) return 'appsReadFailed';
+  return current.some((app) => sameLoName(app.name, meta.name)) ? 'loStillInstalled' : null;
+}
 h('lo:scan', async (key, name) => {
-  let meta = key ? apps.removedMeta(key) : null;
-  if (!meta && typeof name === 'string' && name.trim().length >= 3) meta = { name: name.trim(), publisher: '', installLocation: '' }; // "scan by name" for a program removed earlier
+  const tracked = typeof key === 'string' && !!key;
+  const meta = tracked ? apps.removedMeta(key) : typeof name === 'string' && name.trim().length >= 3 ? { name: name.trim(), publisher: '', installLocation: '' } : null;
   if (!meta) return { ok: false, reason: 'noMeta' };
+  if (tracked) { const error = await confirmLoRemoved(meta); if (error) return { error }; }
   const r = await leftovers.scan(meta, { sizeOf: (p) => { try { return fs.statSync(p).isDirectory() ? 0 : fs.statSync(p).size; } catch (e) { return 0; } } });
-  loItems = new Map((r.items || []).map((i) => [i.id, i])); return { ...r, name: meta.name };
+  if (!r.ok || !r.items.length) return { ...r, name: meta.name };
+  const token = crypto.randomUUID();
+  for (const [id, scan] of loScans) if (scan.expires <= Date.now()) loScans.delete(id);
+  while (loScans.size >= 20) loScans.delete(loScans.keys().next().value);
+  loScans.set(token, { meta, tracked, expires: Date.now() + 15 * 60000, items: new Map(r.items.map((i) => [i.id, i])) });
+  return { ...r, token, name: meta.name };
 });
-h('lo:clean', async (ids) => {
-  const sel = (Array.isArray(ids) ? ids : []).map((i) => loItems.get(String(i))).filter(Boolean); if (!sel.length) return { done: 0, failed: 0, results: [] };
-  prog({ text: 'Creating a restore point...', pct: 0 });
-  const rp = await system.createCleanupRestorePoint();
-  if (!rp?.ok) return { error: 'restorePointRequired', done: 0, failed: 0, results: [] };
-  const r = await leftovers.clean(sel, dataDir(), { trash: async (p) => { const extra = selfDirs(), v = shred.inspect(p, extra); if (!v.ok || !(await shred.trash(p, extra, v.id)).ok) throw Error('recycle'); } });
-  for (const x of r.results) if (x.ok) loItems.delete(x.id);
-  logLine({ t: Date.now(), leftovers: { done: r.done, failed: r.failed, restorePoint: !!(rp && rp.ok) } });
-  return { ...r, restorePoint: !!(rp && rp.ok) };
+h('lo:clean', async (token, ids) => {
+  if (loCleaning) return { error: 'twBusy' };
+  const scan = typeof token === 'string' && loScans.get(token);
+  if (!scan || scan.expires <= Date.now() || !Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length || ids.some((id) => !scan.items.has(id))) return { error: 'loRescan' };
+  const sel = ids.map((id) => scan.items.get(id));
+  loCleaning = true;
+  try {
+    if (scan.tracked) { const error = await confirmLoRemoved(scan.meta); if (error) return { error }; }
+    prog({ text: 'Creating a restore point...', pct: 0 });
+    const rp = await system.createCleanupRestorePoint();
+    if (!rp?.ok) return { error: 'restorePointRequired', done: 0, failed: 0, results: [] };
+    if (scan.tracked) { const error = await confirmLoRemoved(scan.meta); if (error) return { error }; }
+    loScans.delete(token);
+    const r = await leftovers.clean(sel, dataDir(), { trash: async (p) => { const extra = selfDirs(), v = shred.inspect(p, extra); if (!v.ok || !(await shred.trash(p, extra, v.id)).ok) throw Error('recycle'); } });
+    logLine({ t: Date.now(), leftovers: { done: r.done, failed: r.failed, restorePoint: true } });
+    return { ...r, restorePoint: true };
+  } finally { loCleaning = false; }
 });
 h('lo:undo', (ts) => leftovers.undo(dataDir(), ts || leftovers.lastBackup(dataDir())));
 h('lo:bin', () => { try { spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });

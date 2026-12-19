@@ -382,24 +382,53 @@ async function startup(m, nested = false) {
 }
 
 // ---------- Apps ----------
-async function apps(m) {
-  m.append(h('h1', {}, T('appsTitle')), h('p', { class: 'sub' }, T('appsSub')));
-  let l = [];
-  let readFailed = false;
-  const key = (a) => a.name + '|' + a.version;
-  const pending = new Set(); // programs whose uninstaller was started, waiting for them to leave the list
-  const leftBox = h('div', {});
-  // After an uninstall: offer to look for what the program left behind. Nothing is removed until the user ticks items and confirms.
+const appKey = (a) => a.name + '|' + a.version;
+const pendingUninstalls = new Map();
+const leftBox = h('div', { 'aria-live': 'polite' });
+let uninstallTimer = null, inventoryRequest = null, updateAppsInventory = null;
+function readAppsInventory() {
+  if (inventoryRequest) return inventoryRequest;
+  inventoryRequest = (async () => {
+    const list = await call('apps:list');
+    if (Array.isArray(list)) {
+      const keys = new Set(list.map(appKey));
+      for (const [key, pending] of pendingUninstalls) {
+        if (keys.has(key)) continue;
+        pendingUninstalls.delete(key);
+        const stillInstalled = list.some((a) => String(a.name).trim().toLowerCase() === pending.name.trim().toLowerCase());
+        leftOffer(key, pending.name, stillInstalled ? 'loStillInstalled' : null);
+        if (state.page !== 'apps') toast(T(stillInstalled ? 'loStillInstalled' : 'loAutoNotice'));
+      }
+    }
+    updateAppsInventory?.(list);
+    return list;
+  })().finally(() => { inventoryRequest = null; });
+  return inventoryRequest;
+}
+function pollUninstalls() {
+  if (uninstallTimer !== null) return;
+  const tick = async () => {
+    uninstallTimer = null;
+    for (const [key, pending] of pendingUninstalls) {
+      if (Date.now() < pending.expires) continue;
+      pendingUninstalls.delete(key);
+      if (state.page === 'apps') toast(T('loUninstallUnconfirmed'));
+    }
+    try { await readAppsInventory(); } catch (_) { updateAppsInventory?.(null); }
+    finally { if (pendingUninstalls.size && uninstallTimer === null) uninstallTimer = setTimeout(tick, 4000); }
+  };
+  uninstallTimer = setTimeout(tick, 4000);
+}
+function leftOffer(key, name, blocked = null) {
   const KINDS = { folder: 'lo_kFolder', appdata: 'lo_kData', shortcut: 'lo_kLnk', regkey: 'lo_kReg', service: 'lo_kSvc', task: 'lo_kTask' };
-  function leftOffer(k, nameOnly) {
-    const name = nameOnly || String(k).split('|')[0];
     const card = h('div', { class: 'card', style: 'margin-bottom:12px' }); leftBox.prepend(card);
     const close = () => card.remove();
-    card.replaceChildren(h('h3', {}, T('lo_done').replace('{n}', name)), h('p', { class: 'muted' }, T('lo_ask')), h('div', { class: 'row' }, h('button', { onclick: () => scanIt() }, T('lo_scan')), h('button', { class: 'sec', onclick: close }, T('lo_skip'))));
+    if (blocked) { card.append(h('h3', {}, name), h('p', { class: 'wr' }, T(blocked)), h('button', { class: 'sec', onclick: close }, T('lo_close'))); return; }
+    void scanIt();
     async function scanIt() {
-      card.replaceChildren(h('h3', {}, name), h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ' + T('lo_scanning')));
-      const r = await call('lo:scan', nameOnly ? '' : k, nameOnly || '');
-      if (!r || r.error || r.ok === false) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, r && r.reason === 'nameTooGeneric' ? T('lo_generic') : T('lo_scanFail')), h('div', { class: 'row' }, h('button', { class: 'sec', onclick: close }, T('lo_close')))); return; }
+      card.replaceChildren(h('h3', {}, key ? T('lo_done').replace('{n}', name) : name), h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ' + T('lo_scanning')));
+      const r = await call('lo:scan', key, key ? '' : name).catch(() => null);
+      if (!r || !Array.isArray(r.items) || r.ok === false) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, r?.error ? T(r.error) : r?.reason === 'nameTooGeneric' ? T('lo_generic') : T('lo_scanFail')), h('div', { class: 'row' }, h('button', { onclick: scanIt }, T('lo_scan')), h('button', { class: 'sec', onclick: close }, T('lo_close')))); return; }
       show(r);
     }
     function show(r) {
@@ -409,7 +438,7 @@ async function apps(m) {
       function draw2() {
         const basic = r.items.filter((i) => i.basic), adv = r.items.filter((i) => !i.basic);
         if (!r.items.length) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'ok' }, T('lo_none')), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
-        card.replaceChildren(h('h3', {}, T('lo_found').replace('{n}', r.items.length)), h('p', { class: 'muted' }, T('lo_review')),
+        card.replaceChildren(h('h3', {}, name + ': ' + T('lo_found').replace('{n}', r.items.length)), h('p', { class: 'muted' }, T('lo_review')),
           basic.length ? h('div', { class: 'lo-grp' }, T('lo_basic')) : null, ...basic.map(rowOf),
           adv.length ? h('button', { class: 'sec', style: 'margin-top:10px', onclick: () => { advOpen = !advOpen; draw2(); } }, (advOpen ? '\u25BE ' : '\u25B8 ') + T('lo_adv') + ' (' + adv.length + ')') : null,
           advOpen ? h('p', { class: 'wr', style: 'font-size:12.5px' }, T('lo_advWarn')) : null, ...(advOpen ? adv.map(rowOf) : []),
@@ -420,8 +449,8 @@ async function apps(m) {
         const ids = [...sel]; if (!ids.length) { toast(T('lo_pick')); return; }
         if (!(await confirmBox(T('lo_confirm').replace('{n}', ids.length), [], T('lo_remove')))) return;
         card.replaceChildren(h('h3', {}, name), h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ' + T('lo_removing')));
-        const x = await call('lo:clean', ids);
-        if (x.error) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, x.error === 'restorePointRequired' ? T('lo_rpRequired') : x.error), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
+        const x = await call('lo:clean', r.token, ids);
+        if (x.error) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, x.error === 'restorePointRequired' ? T('lo_rpRequired') : T(x.error)), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
         const adminFail = (x.results || []).some((y) => !y.ok && y.reason === 'admin');
         card.replaceChildren(h('h3', { class: 'ok' }, T('lo_removed').replace('{n}', x.done)), x.failed ? h('p', { class: 'wr' }, T('lo_failed').replace('{n}', x.failed) + (adminFail ? ' ' + T('lo_needAdmin') : '')) : null,
           h('p', { class: 'muted' }, (x.restorePoint ? T('lo_rp') + ' ' : T('lo_noRp') + ' ') + T('lo_undoNote')),
@@ -429,56 +458,43 @@ async function apps(m) {
       }
       draw2();
     }
-  }
+}
+async function apps(m) {
+  m.append(h('h1', {}, T('appsTitle')), h('p', { class: 'sub' }, T('appsSub')));
+  let l = [], readFailed = false;
   const nameIn = h('input', { type: 'text', placeholder: T('lo_byNamePh') });
   const byName = h('details', { style: 'margin:0 0 12px' }, h('summary', { class: 'muted', style: 'cursor:pointer' }, T('lo_byName')), h('div', { class: 'row', style: 'margin-top:8px' }, nameIn, h('button', { class: 'sec', onclick: () => { const v = nameIn.value.trim(); if (v.length >= 3) leftOffer('', v); else toast(T('lo_nameShort')); } }, T('lo_scan'))));
   const q = h('input', { type: 'text', placeholder: T('search') });
   let sortBy = 'size';
   const sortSel = h('select', { onchange: (e) => { sortBy = e.target.value; draw(); } }, [['size', T('sortSize')], ['name', T('sortName')], ['date', T('sortDate')]].map(([v, t]) => h('option', { value: v }, t)));
   const out = h('div', { class: 'list' });
-  let busy = false, alive = true, timer = null;
-  async function reload(silent) {
-    if (busy) return; busy = true;
-    try {
-      const n = await call('apps:list');
-      if (!alive) return;
-      readFailed = !Array.isArray(n);
-      if (readFailed) { draw(); return; }
-      const keys = new Set(n.map(key));
-      const gone = [...pending].filter((k) => !keys.has(k));
-      gone.forEach((k) => pending.delete(k));
-      l = n; draw();
-      if (gone.length && !silent) toast(T('uninstalled'));
-      gone.forEach((k) => leftOffer(k));
-    } finally { busy = false; }
+  function refresh(list) {
+    if (!out.isConnected) return;
+    readFailed = !Array.isArray(list);
+    if (!readFailed) l = list;
+    draw();
   }
-  function poll() {
-    clearInterval(timer);
-    let n = 0;
-    timer = setInterval(async () => {
-      if (!alive || !document.body.contains(out) || !pending.size || ++n > 150) { clearInterval(timer); pending.clear(); if (alive) draw(); return; }
-      await reload();
-    }, 4000);
-  }
+  updateAppsInventory = refresh;
+  const reload = () => readAppsInventory().catch(() => refresh(null));
   function draw() {
     const f = l.filter((a) => a.name.toLowerCase().includes(q.value.toLowerCase())).sort((x, y) => sortBy === 'name' ? x.name.localeCompare(y.name) : sortBy === 'date' ? String(y.installDate || '').localeCompare(String(x.installDate || '')) : (y.sizeKB || 0) - (x.sizeKB || 0));
     out.replaceChildren(...f.map((a) => {
-      const edge = a.uninstallAvailability === 'unverifiedEdge', wait = pending.has(key(a));
+      const edge = a.uninstallAvailability === 'unverifiedEdge', wait = pendingUninstalls.has(appKey(a));
       const size = a.sizeKB ? fmt(a.sizeKB * 1024) : '';
       return h('div', { class: 'item' + (edge ? ' edgeInventory' : '') }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  ')),
         edge ? h('p', { class: 'muted edgeInstallNote' }, T('appsEdgeUnavailable')) : null),
         h('span', { class: 'sz', title: size ? T('appsSizeEstimate') : '' }, size, edge && size ? h('small', { class: 'muted' }, T('appsEstimated')) : null),
         edge ? null : wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
-          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T(started?.reason === 'unverifiedEdge' ? 'appsEdgeUnavailable' : 'failed')); return; } state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
+          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T(started?.reason === 'unverifiedEdge' ? 'appsEdgeUnavailable' : 'failed')); return; } state.dash = null; pendingUninstalls.set(appKey(a), { name: a.name, expires: Date.now() + 10 * 60000 }); draw(); pollUninstalls(); } } }, T('uninstall')));
     }));
     if (!f.length && !readFailed) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
     if (readFailed) out.prepend(h('p', { class: 'wr', role: 'status' }, T('appsReadFailed')));
   }
-  const onFocus = () => { if (alive && out.isConnected) reload(true); };
+  const onFocus = () => { if (out.isConnected) reload(); };
   window.addEventListener('focus', onFocus);
-  new MutationObserver((_, ob) => { if (!out.isConnected) { alive = false; clearInterval(timer); window.removeEventListener('focus', onFocus); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver((_, ob) => { if (!out.isConnected) { if (updateAppsInventory === refresh) updateAppsInventory = null; window.removeEventListener('focus', onFocus); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
   q.addEventListener('input', draw);
-  m.append(leftBox, h('div', { class: 'row' }, q, sortSel, h('button', { class: 'sec', onclick: () => reload(true) }, T('refresh'))), byName, out); out.replaceChildren(loading()); await reload(true);
+  m.append(leftBox, h('div', { class: 'row' }, q, sortSel, h('button', { class: 'sec', onclick: reload }, T('refresh'))), byName, out); out.replaceChildren(loading()); await reload();
 }
 
 // ---------- Big files ----------
