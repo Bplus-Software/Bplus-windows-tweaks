@@ -97,10 +97,10 @@ const body = (buf) => ({ ok: true, status: 200, headers: { get: () => String(buf
         if (exe === 'tasklist.exe') return { ok: true, code: 0, out: 'explorer.exe 100', err: '' };
         return { ok: true, code: 0, out: '', err: '' };
       },
-      ps: async (c) => { log.push('ps ' + c); if (st.psFail && st.psFail.test(c)) return { ok: false, code: 1, out: '', err: 'Rename-Item : Access to the path is denied.' }; if (/Remove-PrintJob/.test(c)) st.jobs = 0; return { ok: true, code: 0, out: '', err: '' }; },
+      ps: async (c) => { log.push('ps ' + c); if (st.psFail && st.psFail.test(c)) return { ok: false, code: 1, out: '', err: 'Rename-Item : Access to the path is denied.' }; if (/Remove-PrintJob/.test(c)) st.jobs = 0; return { ok: true, code: 0, out: /WU_RENAMED/.test(c) ? 'WU_RENAMED\r\n' : '', err: '' }; },
       psJson: async (c) => {
         const m = /Get-Service -Name '([^']+)'/.exec(c); if (m) { const s = S[m[1]]; return s ? { st: s.state, sm: { auto: 'Automatic', 'delayed-auto': 'Automatic', demand: 'Manual', disabled: 'Disabled' }[s.type], d: s.type === 'delayed-auto' ? 1 : 0 } : null; }
-        if (/Get-Printer \| ForEach/.test(c)) return S.Spooler && S.Spooler.state === 'Running' ? st.printers : null;
+        if (/Get-Printer \| ForEach/.test(c)) return S.Spooler && S.Spooler.state === 'Running' ? { printers: st.printers } : null;
         if (/Get-PrintJob/.test(c)) return { jobs: st.jobs };
         if (/Get-WindowsOptionalFeature/.test(c)) return { feature: 'Disabled', printer: false };
         return null;
@@ -122,20 +122,72 @@ const body = (buf) => ({ ok: true, status: 200, headers: { get: () => String(buf
   { const w = fakeWin({ ...base(), Spooler: { type: 'disabled', state: 'Stopped' } }, { printers: [{ name: 'Microsoft Print to PDF', driver: 'd', port: 'p' }, { name: 'HP', driver: 'd', port: 'IP_1' }] }); const r = await fixes.fix('print', w);
     assert.ok(r.ok && w.S.Spooler.state === 'Running' && w.S.Spooler.type === 'auto', JSON.stringify(r.steps)); assert.ok(w.log.indexOf('sc.exe config Spooler start= auto') < w.log.indexOf('sc.exe start Spooler')); assert.strictEqual(r.printers.after.length, 2); ok('print fix: Disabled service is set Automatic, started, printers listed after'); }
   // 5. print fix with stuck jobs: cancels them without stopping the service; a vanished printer is reported by name
-  { const w = fakeWin(base(), { jobs: 3 }); const r = await fixes.fix('print', w); assert.ok(r.ok && !w.log.some((l) => /sc\.exe stop Spooler/.test(l)), 'jobs cleared without a stop'); assert.ok(r.steps.some((x) => x.k === 'clearQueue' && x.ok && x.p.n === 3));
-    const w2 = fakeWin(base(), { printers: [{ name: 'A', driver: 'd', port: 'p' }] }); const orig = w2.psJson; let calls = 0; w2.psJson = async (c) => { if (/Get-Printer \| ForEach/.test(c)) { calls++; return calls === 1 ? [{ name: 'A' }, { name: 'B' }] : [{ name: 'A' }]; } return orig(c); };
+  { const w = fakeWin(base(), { jobs: 3 }); const r = await fixes.fix('print', w); assert.ok(r.ok && !w.log.some((l) => /sc\.exe stop Spooler/.test(l)), 'jobs cleared without a stop'); assert.ok(r.steps.some((x) => x.k === 'queueEmptyAfter' && x.ok && x.p.n === 3));
+    const w2 = fakeWin(base(), { printers: [{ name: 'A', driver: 'd', port: 'p' }] }); const orig = w2.psJson; let calls = 0; w2.psJson = async (c) => { if (/Get-Printer \| ForEach/.test(c)) { calls++; return { printers: calls === 1 ? [{ name: 'A' }, { name: 'B' }] : [{ name: 'A' }] }; } return orig(c); };
     const r2 = await fixes.fix('print', w2); assert.ok(!r2.ok && r2.steps.some((x) => x.k === 'printersMissing' && /B/.test(x.p.n))); ok('print fix: no service stop when jobs clear, missing printer named'); }
   // 6. every restart fix: a failing step never leaves the service off
   for (const [id, svcs] of [['audio', ['Audiosrv', 'AudioEndpointBuilder']], ['bt', ['bthserv']], ['search', ['WSearch']], ['index', ['WSearch']], ['wu', ['bits', 'wuauserv']]]) {
     const w = fakeWin(base(), { psFail: /Rename-Item|SetupCompleted/ }); const r = await fixes.fix(id, w);
     for (const n of svcs) assert.strictEqual(w.S[n].state, 'Running', id + ' left ' + n + ' off'); if (id === 'index' || id === 'wu') assert.ok(!r.ok, id + ' must not claim success when its own step failed');
-    const w2 = fakeWin(base(), { stopFail: svcs }); const r2 = await fixes.fix(id, w2); assert.ok(r2.steps.some((x) => x.k === 'svcStop' && !x.ok && /1051/.test(x.detail)), id + ' hides the stop error');
+    const w2 = fakeWin(base(), { stopFail: svcs }); const r2 = await fixes.fix(id, w2); assert.ok(!r2.ok && r2.steps.some((x) => x.k === 'svcStop' && !x.ok && /1051/.test(x.detail)), id + ' hides the stop error or reports success'); if (id === 'wu') assert.ok(r2.steps.some((x) => x.k === 'wuNotStopped') && !w2.log.some(l => l.includes('Rename-Item')));
     const w3 = fakeWin(base()); for (const n of svcs) w3.S[n].always = true; const r3 = await fixes.fix(id, w3); assert.ok(!r3.ok && r3.steps.some((x) => x.k === 'svcStart' && !x.ok && /1053/.test(x.detail)), id + ' claims success when the start failed'); }
   ok('fixes: audio, bt, search, index, wu restart again in every case, and report the real error');
   // 7. disabled update services are turned on again before the start
   { const w = fakeWin({ ...base(), wuauserv: { type: 'disabled', state: 'Stopped' } }); const r = await fixes.fix('wu', w); assert.ok(r.ok && w.S.wuauserv.state === 'Running' && w.S.wuauserv.type === 'demand'); ok('wu fix: a disabled update service is set back to manual and started'); }
-  // 8. Print to PDF: feature off, on, then the printer is looked up again
-  { const w = fakeWin(base()); const r = await fixes.fix('pdf', w); const o = w.log.findIndex((l) => /Disable-Feature/.test(l)), n = w.log.findIndex((l) => /Enable-Feature/.test(l)); assert.ok(o > -1 && n > o && r.after === 'reboot'); const c = await fixes.check('pdf', w); assert.ok(c.found && c.facts.some((f) => f.k === 'pdfPrinterMissing')); ok('pdf fix: feature off then on, check reports the missing printer'); }
+  { const w = fakeWin(base()); w.ps = async () => ({ ok: true, code: 0, out: 'WU_ABSENT\r\n' });
+    const x = await fixes.fix('wu', w); assert.ok(x.ok && x.noChange && x.steps.some(s => s.k === 'wuFolderAbsent') && !x.steps.some(s => s.k === 'wuReset'));
+    w.ps = async () => ({ ok: true, code: 0, out: 'unexpected output' });
+    assert.ok(!(await fixes.fix('wu', w)).ok); ok('WU: absent folder is not a completed backup; a success exit alone does not verify it'); }
+  { const w = fakeWin(base()); const orig = w.psJson;
+    w.psJson = async (script) => script.includes('Get-PrintJob') ? null : script.includes('foreach($n') ? { n: 'Spooler', st: 'Running', sm: 'Automatic' } : orig(script);
+    const check = await fixes.check('print', w); assert.ok(check.unknown && !check.found && check.facts.some(x => x.k === 'jobsUnreadable') && !check.facts.some(x => x.k === 'jobs'));
+    const x = await fixes.fix('print', w); assert.ok(!x.ok && x.steps.some(s => s.k === 'queueSkipped') && !w.log.some(l => l.includes('Remove-PrintJob')));
+    let reads = 0; w.psJson = async (c) => c.includes('Get-PrintJob') ? (++reads === 1 ? { jobs: 3 } : null) : orig(c);
+    const y = await fixes.fix('print', w); assert.ok(!y.ok && y.steps.some(s => s.k === 'queueUnverified') && !y.steps.some(s => s.k === 'queueEmptyAfter'));
+    assert.equal(w.log.filter(l => l.includes('Remove-PrintJob')).length, 1);
+    w.psJson = async (c) => c.includes('Get-Printer | ForEach') ? { printers: [] } : orig(c);
+    const z = await fixes.fix('print', w); assert.ok(z.ok && z.steps.some(s => s.k === 'queueEmpty')); assert.deepEqual(z.printers.before, []);
+    ok('printer: denied queue before/after is never reported as empty; verified empty printers remain valid'); }
+  { const w = fakeWin(base()); const good = { ok: true, code: 0, out: '', err: '' }; const fail = { ok: false, code: 5, out: '', err: 'Access denied (fixture)' };
+    w.run = async (_, args) => args.includes('/registerdns') ? fail : good;
+    assert.ok(!(await fixes.fix('net', w)).ok);
+    w.run = async (_, args) => args.includes('/flushdns') ? fail : good;
+    assert.ok(!(await fixes.fix('netreset', w)).ok); ok('network: failed required DNS steps make the whole repair incomplete'); }
+  { const w = fakeWin(base()); w.S.Spooler.state = 'Stopped';
+    w.run = async () => ({ ok: false, code: 1056, out: '', err: '' });
+    assert.ok(!(await svc.start('Spooler', w, { tries: 1, polls: 1 })).ok);
+    w.S.Spooler.state = 'Running'; w.run = async () => ({ ok: false, code: 1062, out: '', err: '' });
+    assert.ok(!(await svc.stop('Spooler', w, { polls: 1 })).ok); ok('service return codes alone cannot replace state read-back'); }
+  // Service refusal stays a refusal. A configuration failure after a successful stop restores a formerly running service.
+  { const w = fakeWin(base(), { stopFail: ['Spooler'] }); const d = path.join(root, 'svc-refused');
+    const x = await tl2.serviceSet(d, 'Spooler', 'disabled', w);
+    assert.ok(!x.ok && x.type === 'auto' && x.state === 'Running' && !x.canUndo && x.steps.some(s => s.k === 'svcConfigSkipped'));
+    assert.ok(!w.log.some(l => l.includes('sc.exe config Spooler'))); assert.equal(require('../lib/optimize').readUndo(d).length, 0);
+    const w2 = fakeWin(base()); const old = w2.run;
+    w2.run = (exe, args) => args[0] === 'config' ? Promise.resolve({ok:false,code:5,out:'',err:'fixture denied'}) : old(exe,args);
+    const y = await svc.disable('Spooler', w2);
+    assert.ok(!y.ok && y.type === 'auto' && y.state === 'Running' && w2.log.includes('sc.exe start Spooler'));
+    ok('Services: stop refusal skips startup change; config refusal resumes the formerly running service'); }
+  // Print to PDF: DISM accepted vs. independently verified feature/printer vs. reboot pending.
+  { const w = fakeWin(base(), { printers: [] }); const oldRun = w.run, oldRead = w.psJson; let feature = 'Enabled';
+    w.psJson = async c => c.includes('Get-WindowsOptionalFeature') ? {feature} : oldRead(c);
+    const before = await fixes.check('pdf', w); assert.ok(before.found && before.facts.some(x => x.k === 'pdfPrinterMissing'));
+    const x = await fixes.fix('pdf', w);
+    const off = w.log.findIndex(l => /Disable-Feature/.test(l)), on = w.log.findIndex(l => /Enable-Feature/.test(l));
+    assert.ok(off >= 0 && on > off && !x.ok && !x.pending && x.steps.some(s => s.k === 'pdfPrinterMissing'));
+    const d = fakeWin(base(), { printers: [] }); const dRun = d.run, dRead = d.psJson; feature = 'Disabled';
+    d.psJson = async c => c.includes('Get-WindowsOptionalFeature') ? {feature} : dRead(c);
+    d.run = async (exe,args) => { const r = await dRun(exe,args); if (args.includes('/Enable-Feature')) { feature = 'Enabled'; d.st.printers = [{name:'Renamed PDF printer',driver:'Microsoft Print To PDF'}]; } return r; };
+    const y = await fixes.fix('pdf', d);
+    assert.ok(y.ok && y.steps.some(s => s.k === 'pdfFeatureVerified') && y.steps.some(s => s.k === 'pdfPrinterOk'));
+    assert.ok(!d.log.some(l => /Disable-Feature/.test(l)) && d.log.some(l => /Enable-Feature/.test(l)));
+    d.log.length = 0; const z = await fixes.fix('pdf', d); assert.equal(z.noChange, 'pdf'); assert.ok(!d.log.some(l => l.startsWith('dism.exe')));
+    feature = 'Disabled'; w.run = async (exe,args) => args.includes('/Enable-Feature') ? (feature='EnablePending', {ok:false,code:3010,out:'',err:''}) : oldRun(exe,args);
+    const p = await fixes.fix('pdf', w); assert.ok(!p.ok && p.pending && p.after === 'reboot');
+    const q = await fixes.check('pdf', w); assert.ok(q.unknown && !q.found && q.facts.some(x => x.k === 'pdfPending'));
+    w.log.length = 0; w.psJson = async () => null; assert.ok(!(await fixes.fix('pdf', w)).ok); assert.ok(!w.log.some(l => l.startsWith('dism.exe')));
+    ok('Print to PDF: missing is incomplete despite DISM exit 0; disabled is enable-only, verified both, pending reboot, and unknown stops'); }
+  await require('./game-outcomes')();
   // 9. icons: Explorer is started even when a file cannot be deleted, and checked
   { const w = fakeWin(base()); let started = 0; w.start = async () => { started++; }; const lad = path.join(root, 'lad'); fs.mkdirSync(path.join(lad, 'Microsoft', 'Windows', 'Explorer'), { recursive: true }); fs.writeFileSync(path.join(lad, 'Microsoft', 'Windows', 'Explorer', 'iconcache_32.db'), 'x'); w.env = { LOCALAPPDATA: lad };
     const r = await fixes.fix('icons', w); assert.ok(r.ok && started === 1 && r.steps.some((x) => x.k === 'explorerBack' && x.ok)); const w2 = fakeWin(base()); w2.env = { LOCALAPPDATA: lad }; w2.run = async () => ({ ok: true, code: 0, out: '' }); let s2 = 0; w2.start = async () => { s2++; }; const r2 = await fixes.fix('icons', w2); assert.ok(!r2.ok && s2 === 2 && r2.steps.some((x) => x.k === 'explorerNot')); ok('icons fix: Explorer checked, retried once, honest when it is not back'); }

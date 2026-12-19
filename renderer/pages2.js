@@ -2,7 +2,7 @@
 // Pages added in 0.2.0: registry, duplicates, services, tasks, game mode, software updates, context menu, disk health, network, disk map.
 // Shows what a long task is doing right now: title, current step text, progress bar (or moving bar when unknown), elapsed time.
 let jobActive = false, jobHideTimer;
-async function runJob(title, fn) {
+async function runJob(title, fn, finalView) {
   const report = (pr) => { if (pr.text) txt.textContent = M(pr.text) + (pr.pct != null ? '  ' + Math.round(pr.pct * 100) + '%' : ''); if (pr.pct != null) { bar.classList.remove('ind'); bar.firstChild.style.width = Math.round(pr.pct * 100) + '%'; } };
   if (jobActive) { toast(T('jobBusy')); return null; }
   jobActive = true; clearTimeout(jobHideTimer);
@@ -16,7 +16,8 @@ async function runJob(title, fn) {
   catch (_) { r = { error: T('failed') }; }
   finally { clearInterval(iv); off(); jobActive = false; }
   const fail = !r || r === false || r.error || r.ok === false;
-  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: fail ? 'wr' : 'ok' }, (fail ? T('failed') + ': ' : '\u2713 ') + title + '  (' + tm.textContent + ')')));
+  const finalLabel = finalView?.(r);
+  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: fail ? 'wr' : 'ok' }, (finalLabel ?? ((fail ? T('failed') + ': ' : '\u2713 ') + title)) + '  (' + tm.textContent + ')')));
   jobHideTimer = setTimeout(() => { if (!jobActive) el.hidden = true; }, 6000);
   return r;
 }
@@ -107,24 +108,29 @@ async function servicesPage(m) {
   const status = h('div', {}); m.insertBefore(status, out);
   function showResult(s, r, wasOff) {
     if (!r) { status.replaceChildren(); return; }
-    const bad = (r.steps || []).filter((x) => !x.ok).map((x) => T('pb_s_' + x.k).replace('{n}', x.p && x.p.n || s.name).replace('{t}', x.p && x.p.t || '') + (x.detail ? ' (' + x.detail + ')' : ''));
+    const badKeys = new Set(['svcStop', 'svcStart', 'svcAuto', 'svcOff', 'svcRollbackType']);
+    const bad = (r.steps || []).filter(x => !x.ok).map(x => h('span', { class: 'wr', style: 'white-space:normal' }, '\u2717 ' + T((badKeys.has(x.k) ? 'pb_b_' : 'pb_s_') + x.k).replace('{n}', x.p?.n || s.name), x.detail ? h('bdi', {}, ' (' + x.detail + ')') : null));
+    const undo = () => h('button', { class: 'sec', onclick: async () => { const u = await call('svc:set', s.name, 'manual'); if (u?.type) { s.mode = u.type === 'demand' ? 'manual' : u.type; s.state = u.state || s.state; } showResult(s, u, true); draw(); } }, T('sv_undo'));
+    const type = (mode) => ['auto','demand','delayed-auto','disabled'].includes(mode) ? T('pb_type_' + mode) : mode;
+    const runtime = (state) => ['Running','Stopped','Paused','StartPending','StopPending'].includes(state) ? T('svc_runtime_' + state) : state || T('pb_unknown');
+    const stateLine = T('sv_state').replace('{t}', type(r.type)).replace('{s}', runtime(r.state));
     const rows = [];
     if (r.ok) {
       rows.push(h('b', { class: 'ok' }, '\u2713 ' + T(wasOff ? 'sv_okOn' : 'sv_okOff').replace('{n}', s.display)));
-      if (r.type) rows.push(h('span', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate' }, T('sv_state').replace('{t}', r.type).replace('{s}', r.state || '')));
+      if (r.type) rows.push(h('span', { class: 'muted' }, stateLine));
       const acts = [];
-      if (!wasOff && r.canUndo) acts.push(h('button', { class: 'sec', onclick: async () => { const u = await call('svc:set', s.name, 'manual'); if (u && u.type) { s.mode = u.type === 'demand' ? 'manual' : u.type; s.state = u.state || s.state; } showResult(s, u, true); draw(); } }, T('sv_undo')));
+      if (!wasOff && r.canUndo) acts.push(undo());
       acts.push(h('button', { class: 'sec', onclick: () => status.replaceChildren() }, T('sv_close')));
       rows.push(h('div', { class: 'row' }, ...acts));
     } else {
       rows.push(h('b', { class: 'wr' }, '\u2717 ' + T('sv_failTitle') + ': ' + s.display));
-      if (r.error) rows.push(h('span', { class: 'wr', style: 'direction:ltr;unicode-bidi:isolate;white-space:normal' }, r.error));
-      for (const b of bad) rows.push(h('span', { class: 'wr', style: 'white-space:normal' }, '\u2717 ' + b));
-      if (r.type) rows.push(h('span', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate' }, T('sv_state').replace('{t}', r.type).replace('{s}', r.state || '')));
+      if (!bad.length && r.error) rows.push(h('span', { class: 'wr' }, h('bdi', {}, r.error)));
+      rows.push(...bad);
+      if (r.type) rows.push(h('span', { class: 'muted' }, stateLine));
       if (r.canUndo === undefined && !r.error) rows.push(h('span', { class: 'muted' }, T('needsAdmin')));
-      rows.push(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => status.replaceChildren() }, T('sv_close'))));
+      rows.push(h('div', { class: 'row' }, r.canUndo ? undo() : null, h('button', { class: 'sec', onclick: () => status.replaceChildren() }, T('sv_close'))));
     }
-    status.replaceChildren(h('div', { class: 'card', style: 'margin:8px 0;display:grid;gap:6px' }, ...rows));
+    status.replaceChildren(h('div', { class: 'card service-outcome', style: 'margin:8px 0;display:grid;gap:6px', role: 'status' }, ...rows));
   }
   async function turnOff(s) {
     const r = await call('svc:set', s.name, 'disabled');
@@ -180,23 +186,53 @@ async function tasksPage(m) {
 // ---------- Game mode ----------
 async function gamePage(m) {
   head(m, 'game');
-  m.append(h('p', { class: 'muted' }, T('gameNoRam')));
+  m.append(h('p', { class: 'muted' }, T('gameSave')));
   const out = h('div', { class: 'list' }, loading()); m.append(out);
-  const r = await call('game:apps');
-  if (!r || r.error) { out.replaceChildren(errBox(r)); return; }
-  const sel = {}; let power = true;
-  function draw() {
-    if (r.active) { out.replaceChildren(h('div', { class: 'card' }, h('h3', {}, T('gameOn')), h('button', { onclick: async () => { const x = await call('game:stop'); toast(x && x.ok === false && !x.none ? T('failed') + ' (' + T('gamePower') + ')' : T('gameRestored') + ': ' + ((x && x.reopened) || 0), x && x.ok === false ? 9000 : undefined); go('game'); } }, T('gameStop')))); return; }
-    out.replaceChildren(...[...r.apps.map((a) => item(a.title, a.name + '  |  ' + a.mb + ' MB', h('input', { type: 'checkbox', checked: !!sel[a.id], onchange: (e) => (sel[a.id] = e.target.checked) }))),
-      r.apps.length ? null : h('p', { class: 'muted' }, T('none')),
-      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => (power = e.target.checked) }), T('gamePower')),
-      h('div', { class: 'row' }, h('button', { onclick: async () => {
-        const ids = r.apps.filter((a) => sel[a.id]).map((a) => a.id);
-        if (!(await confirmBox(T('gameConfirm') + ' (' + ids.length + ')', [T('gameSave')], T('gameStart')))) return;
-        const x = await runJob(T('gameStart'), () => call('game:start', ids, power)); if (!x) return; toast(x.error || (T('gameStarted') + ': ' + x.closed + '/' + x.asked), 8000); go('game');
-      } }, T('gameStart')))].filter(Boolean));
+  let r, power = false, working = false;
+  const selected = new Set();
+  async function load() { r = await call('game:apps'); draw(); }
+  const meters = (text, n, total) => T(text).replace('{n}', n).replace('{total}', total);
+  function results() {
+    const x = r?.last;
+    if (!x) return null;
+    const start = x.phase === 'start';
+    const summary = start ? meters('gameCloseCount', x.closed, x.asked) : meters('gameLaunchCount', x.launched, x.asked);
+    const powerText = x.powerStatus !== 'notRequested' ? T('gamePower_' + x.powerStatus) : '';
+    return h('div', { class: 'card game-outcome', role: 'status' }, h('h3', {}, T('gameResult')), h('b', { class: x.ok ? 'ok' : 'wr' }, summary),
+      ...x.items.map(a => h('div', { class: 'game-step' }, h('bdi', {}, a.name), h('span', { class: ['closed','launched'].includes(a.state) ? 'ok' : 'wr' }, T('gameApp_' + a.state)))),
+      powerText ? h('span', { class: ['notRead','backupFailed','notApplied','unverified','restoreUnverified'].includes(x.powerStatus) ? 'wr' : 'muted' }, powerText) : null);
   }
-  draw();
+  function draw() {
+    if (!r || r.error) { out.replaceChildren(h('p', { class: 'wr' }, T('gameReadFailed'))); return; }
+    if (r.active) {
+      const stopping = r.last?.phase === 'stop';
+      out.replaceChildren(h('div', { class: 'card' }, h('h3', {}, T(stopping ? 'gameIncompleteStop' : 'gameOn')),
+        h('p', { class: 'muted' }, T('gameKeepOpen')),
+        h('button', { disabled: working || r.busy, onclick: async () => {
+          if (working || r.busy) return;
+          working = true; draw();
+          try { await runJob(T('gameStop'), () => call('game:stop'), x => x?.phase === 'stop' && !x.ok ? T('gameIncompleteStop') : null); } finally { working = false; await load(); }
+        } }, T(stopping ? 'gameRetryStop' : 'gameStop'))), results()); return;
+    }
+    const startBtn = h('button', { disabled: working || r.busy || (!selected.size && !power), onclick: async () => {
+      if (working || r.busy || (!selected.size && !power)) return;
+      const ids = [...selected], changePower = power;
+      working = true; draw();
+      let confirmed = false;
+      try {
+        if (!(await confirmBox(T(ids.length ? 'gameConfirm' : 'gameConfirmPower'), [T('gameSave'), changePower ? T('gamePower') : null].filter(Boolean), T('gameStart')))) return;
+        confirmed = true;
+        await runJob(T('gameStart'), () => call('game:start', ids, changePower), x => x?.phase === 'start' && !x.ok && (x.closed > 0 || ['applied','unverified'].includes(x.powerStatus)) ? T('gamePartialStart') : null);
+        selected.clear(); power = false;
+      } finally { working = false; if (confirmed) await load(); else draw(); }
+    } }, T('gameStart'));
+    const update = () => { startBtn.disabled = working || r.busy || (!selected.size && !power); };
+    out.replaceChildren(results(), r.readFailed ? h('p', { class: 'wr' }, T('gameReadFailed')) : !r.apps.length ? h('p', { class: 'muted' }, T('gameEmpty')) : null,
+      ...r.apps.map(a => item(a.title, a.name + '  |  ' + a.mb + ' MB', h('input', { type: 'checkbox', 'aria-label': a.title, disabled: working || r.busy, checked: selected.has(a.id), onchange: e => { if (e.target.checked) selected.add(a.id); else selected.delete(a.id); update(); } }))),
+      h('label', { class: 'row' }, h('input', { type: 'checkbox', disabled: working || r.busy, checked: power, onchange: e => { power = e.target.checked; update(); } }), T('gamePower')),
+      h('div', { class: 'row' }, startBtn, refreshBtn(async () => { selected.clear(); await load(); })));
+  }
+  await load();
 }
 
 // ---------- Software updates ----------

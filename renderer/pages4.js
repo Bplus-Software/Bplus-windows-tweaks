@@ -28,11 +28,17 @@ async function problemsPage(m) {
       const off = window.api.on('pb:progress', (e) => { if (e.id === p.id) live.textContent = String(e.line || '').slice(0, 120); });
       const x = await call('pb:fix', p.id); off(); busy = false;
       if (x.needsAdmin) { out.replaceChildren(head(), h('span', { class: 'wr' }, T('pb_needAdmin'))); btns.replaceChildren(h('button', { onclick: () => call('sys:relaunchAdmin') }, T('restartAdmin'))); return; }
-      const steps = (x.steps || []).map((s) => h('span', { class: s.ok ? 'ok' : 'wr' }, (s.ok ? '\u2713 ' : '\u2717 ') + T('pb_s_' + s.k).replace('{n}', s.p && s.p.n != null ? s.p.n : '').replace('{t}', s.p && s.p.t || '').replace('{bak}', s.p && s.p.bak || '').replace('{bad}', s.p && s.p.bad != null ? s.p.bad : '') + (s.detail ? ' (' + s.detail + ')' : '')));
-      const plist = (title, a) => a == null ? null : h('div', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate;font-size:12px' }, h('b', {}, title + ': '), a.length ? a.map((x) => x.name + ' | ' + (x.driver || '') + ' | ' + (x.port || '')).join('  ;  ') : T('pb_pr_none'));
+      const failureLabels = new Set(['svcStop', 'svcStart', 'svcAuto', 'flushDns', 'registerDns', 'winsock', 'ipReset', 'pdfOff', 'pdfOn']);
+      const steps = (x.steps || []).map((s) => {
+        const key = (!s.ok && failureLabels.has(s.k) ? 'pb_b_' : 'pb_s_') + s.k;
+        const text = T(key).replace(/\{(n|t|bak|bad)\}/g, (_, k) => k === 't' && ['auto', 'demand', 'delayed-auto', 'disabled'].includes(s.p?.t) ? T('pb_type_' + s.p.t) : s.p?.[k] ?? '');
+        return h('span', { class: s.info ? 'muted' : s.ok ? 'ok' : 'wr' }, (s.info ? '\u2022 ' : s.ok ? '\u2713 ' : '\u2717 ') + text, s.detail ? h('bdi', {}, ' (' + s.detail + ')') : null);
+      });
+      const plist = (title, a) => a == null ? null : h('div', { class: 'muted', style: 'font-size:12px' }, h('b', {}, title + ': '), a.length ? a.map(x => h('bdi', { class: 'printer-item' }, [x.name, x.driver, x.port].filter(Boolean).join(' | '))) : T('pb_pr_none'));
       const prs = x.printers ? [plist(T('pb_pr_before'), x.printers.before), plist(T('pb_pr_after'), x.printers.after)] : [];
       const tail = [...prs, x.error === 'restorePointRequired' ? h('span', { class: 'wr' }, T('pb_rpRequired')) : null, x.restorePoint ? h('span', { class: 'muted' }, T('pb_rp')) : null, x.after === 'reboot' ? h('span', { class: 'wr' }, T('pb_reboot')) : null, h('span', { class: 'muted' }, x.ok ? T('pb_tryNow') : T('pb_stillBad'))];
-      out.replaceChildren(head(), h('span', { class: (x.ok ? 'ok' : 'wr') + ' pb-res' }, x.ok ? T('pb_doneTry') : T('pb_notDone')), ...steps, ...tail);
+      const headline = x.pending ? 'pb_pending' : x.noChange === 'pdf' ? 'pb_pdfNoChange' : x.noChange ? 'pb_noChange' : x.ok ? 'pb_doneTry' : 'pb_notDone';
+      out.replaceChildren(head(), h('span', { class: (x.noChange ? 'muted' : x.ok ? 'ok' : 'wr') + ' pb-res', role: 'status' }, T(headline)), ...steps, ...tail);
       btns.replaceChildren(h('button', { class: 'sec', onclick: check }, T('pb_again')));
     }
     ctl[p.id] = { check, busy: () => busy };
