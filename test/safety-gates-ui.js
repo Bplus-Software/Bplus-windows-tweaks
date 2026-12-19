@@ -8,7 +8,8 @@ app.setPath('userData', root);
 fs.writeFileSync(path.join(root,'settings.json'), JSON.stringify({autoCheck:false, trayAsked:true, fdCtx:false, lang:'ar', theme:'light'}));
 const calls = [], restores = [], appRemovals = [];
 tools.fixedDrives = async () => [{letter:'C:',system:true,label:'Fixture Windows',size:100}, {letter:'D:',system:false,label:'Fixture Data',size:100}];
-tools.chkdskSurface = async letter => { calls.push(letter); return {ok:true, scheduled:letter === 'C:', badKB:'0'}; };
+let diskOutcome;
+tools.chkdskSurface = async letter => { calls.push(letter); return diskOutcome || {ok:true, scheduled:letter === 'C:', badKB:'0'}; };
 let rp = false;
 system.createCleanupRestorePoint = async kind => { restores.push(kind); if (rp === 'throws') throw Error('fixture failure'); return {ok:rp}; };
 system.createRestorePoint = async () => { throw Error('Older restore path must not be used'); };
@@ -38,7 +39,28 @@ app.whenReady().then(async () => {
   await click('badSurf'); await modal(true); await until("document.querySelector('#main').innerText.includes(T('badScheduled'))");
   assert.deepEqual(calls, ['C:']);
   assert.equal(await js("document.querySelector('#main .card bdi').textContent"), 'C:');
+  const assertDiskOutcome = async (key, tone, drive) => {
+    await until(`document.querySelector('#main .surface-outcome')?.innerText.includes(T('${key}'))`);
+    await until(`document.querySelector('#job b')?.innerText.includes(T('${key}'))`);
+    for (const other of ['badScheduled','badScanComplete','badScanFailed'].filter(x => x !== key)) {
+      assert.equal(await js(`document.querySelector('#job b').innerText.includes(T('${other}'))`),false);
+    }
+    assert.equal(await js("document.querySelector('#job b').className"),tone);
+    assert.equal(await js("document.querySelector('#main .surface-outcome bdi').textContent"),drive);
+    assert.equal(await js("document.querySelector('#job b').innerText.includes(T('badSurfTitle'))"),false);
+  };
+  await assertDiskOutcome('badScheduled','muted','C:');
   await picture('tweaks-confirmed-surface-drive-fixture');
+  await js("picker.value='D:'; picker.dispatchEvent(new Event('change')); ");
+  await click('badSurf'); await modal(true); await assertDiskOutcome('badScanComplete','ok','D:');
+  assert.ok(await js("document.querySelector('#main .surface-outcome').innerText.includes('0 KB')"));
+  diskOutcome={ok:true,badKB:null};
+  await click('badSurf'); await modal(true); await assertDiskOutcome('badScanComplete','ok','D:');
+  await until("document.querySelector('#main .surface-outcome').innerText.includes(T('badScanNoCount'))");
+  diskOutcome={ok:false,msg:'Fixture: drive could not be locked'};
+  await click('badSurf'); await modal(true); await assertDiskOutcome('badScanFailed','wr','D:');
+  await until("document.querySelector('#main .surface-outcome').innerText.includes('Fixture: drive could not be locked')");
+  assert.deepEqual(calls,['C:','D:','D:','D:']);
   await js("go('msapps')"); await click('msApply'); await until("!document.querySelector('#modal').hidden"); await modal(true);
   await until("document.querySelector('#main').innerText.includes(T('msRpRequired'))");
   assert.deepEqual(restores, ['appRemoval']); assert.deepEqual(appRemovals, []);
@@ -47,7 +69,7 @@ app.whenReady().then(async () => {
   rp=true; assert.deepEqual(await js("window.api.invoke('ms:remove', ['UnknownApp'])"), []); assert.equal(restores.length, 2);
   assert.deepEqual(await js("window.api.invoke('ms:remove', ['Microsoft.GetHelp','Microsoft.GetHelp','UnknownApp'])"), [{id:'Microsoft.GetHelp',ok:true}]);
   assert.deepEqual(restores, ['appRemoval','appRemoval','appRemoval']); assert.deepEqual(appRemovals, [['Microsoft.GetHelp']]);
-  console.log('PASS: actual renderer/preload/IPC pins and labels the confirmed drive (selector disabled, forced selection ignored, cancel sends zero calls); Store removal denied on missing/thrown restore result, zero calls for unknown app, verified result passes exact allowlisted fixture. All system effects stubbed.');
+  console.log('PASS: actual renderer/preload/IPC pins the confirmed drive and shows matching scheduled, completed, and failed card and job outcomes (cancel sends zero calls); Store removal denied on missing/thrown restore result, zero calls for unknown app, verified result passes exact allowlisted fixture. All system effects stubbed.');
   finish(0);
 }).catch(e=>{console.error(e);finish(1);});
 setTimeout(()=>finish(2),20000).unref();

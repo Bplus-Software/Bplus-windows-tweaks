@@ -16,8 +16,9 @@ async function runJob(title, fn, finalView) {
   catch (_) { r = { error: T('failed') }; }
   finally { clearInterval(iv); off(); jobActive = false; }
   const fail = !r || r === false || r.error || r.ok === false;
-  const finalLabel = finalView?.(r);
-  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: fail ? 'wr' : 'ok' }, (finalLabel ?? ((fail ? T('failed') + ': ' : '\u2713 ') + title)) + '  (' + tm.textContent + ')')));
+  const final = finalView?.(r);
+  const label = typeof final === 'object' && final ? final.label : final;
+  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: final?.tone || (fail ? 'wr' : 'ok') }, (label ?? ((fail ? T('failed') + ': ' : '\u2713 ') + title)) + '  (' + tm.textContent + ')')));
   jobHideTimer = setTimeout(() => { if (!jobActive) el.hidden = true; }, 6000);
   return r;
 }
@@ -414,6 +415,8 @@ async function badSectorsPage(m) {
         r.warn ? h('p', { class: 'bd' }, T('badBackup')) : h('p', { class: 'muted', style: 'font-size:12px' }, T('badNoSMART'))));
     } finally { lock(false); }
   } }, T('badCheck'));
+  const surfaceOutcome = (r) => r?.ok !== true || r.error ? { label: T('badScanFailed'), tone: 'wr' } : r.scheduled === true
+    ? { label: T('badScheduled'), tone: 'muted' } : { label: T('badScanComplete'), tone: r.badKB != null && Number(String(r.badKB).replace(/[^0-9]/g, '')) > 0 ? 'wr' : 'ok' };
   const surf = h('button', { class: 'danger', onclick: async () => {
     if (locked) return;
     const drive = cur;
@@ -421,9 +424,14 @@ async function badSectorsPage(m) {
     try {
       const notes = [T('badSurf1'), T('badSurf2'), drive.system ? T('badSurfSys') : T('badSurfOther'), T('badBackup')];
       if (!(await confirmBox(T('badSurfTitle') + ' ' + drive.letter + '?', notes, T(drive.system ? 'confirmScheduleDisk' : 'confirmStartDisk')))) return;
-      const r = await runJob(T('badSurfTitle') + ' ' + drive.letter, () => call('bad:surface', drive.letter));
+      const r = await runJob(T('badSurfTitle') + ' ' + drive.letter, () => call('bad:surface', drive.letter), x => {
+        const { label, tone } = surfaceOutcome(x);
+        return { label: '\u2066' + drive.letter + '\u2069 · ' + label, tone };
+      });
       if (!r) return;
-      res.replaceChildren(h('div', { class: 'card surface-outcome' }, h('bdi', {}, drive.letter), r.scheduled ? h('p', { class: 'ok' }, T('badScheduled')) : r.ok ? h('p', { class: r.badKB && r.badKB !== '0' ? 'bd' : 'ok' }, T('badDone') + ': ' + (r.badKB != null ? r.badKB + ' KB ' + T('badInBad') : T('devNA'))) : h('p', { class: 'bd' }, r.msg === 'Needs administrator' ? T('needsAdmin') : (r.msg || r.error || T('failed')))));
+      const { label, tone } = surfaceOutcome(r);
+      const detail = r.ok !== true || r.error ? r.msg || r.error : r.scheduled ? '' : r.badKB != null ? r.badKB + ' KB · ' + T('badInBad') : T('badScanNoCount');
+      res.replaceChildren(h('div', { class: 'card surface-outcome', role: 'status' }, h('bdi', {}, drive.letter), h('p', { class: tone }, label), detail && detail !== label ? h('p', { class: 'muted' }, detail) : null));
     } finally { lock(false); }
   } }, T('badSurf'));
   m.append(h('div', { class: 'row' }, sel, check), res, h('h3', { style: 'margin-top:22px' }, T('badSurfHead')), h('p', { class: 'muted' }, T('badSurfSub')), h('div', { class: 'row' }, surf));
