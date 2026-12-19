@@ -90,4 +90,9 @@ async function main() {
     if (madeKey && madeFolder) console.log('PASS: isolated registry subtree and temporary files removed; absence verified.');
   }
 }
-main().catch((e)=>{ console.error('Windows cleaner smoke failed:',e.name,e.code||'',String(e.message).split('\n')[0]); process.exitCode=1; });
+main().catch((e)=>{
+  const line = String(e.stack).match(/windows-cleaner-coverage\.js:(\d+):\d+/)?.[1] || 'unknown';
+  const status = s => ['absent','read','failed','found','empty','unavailable','partial'].includes(s) ? s : typeof s === 'boolean' || typeof s === 'number' ? String(s) : typeof s;
+  console.error('Windows cleaner smoke failed:', e.name, e.code || '', 'test line', line, 'actual class', status(e.actual), 'expected class', status(e.expected));
+  process.exitCode=1;
+});
