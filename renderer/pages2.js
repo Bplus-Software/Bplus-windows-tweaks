@@ -200,18 +200,87 @@ async function gamePage(m) {
 }
 
 // ---------- Software updates ----------
+let swRun = null, swPaint = () => {}, swReload = () => {};
 async function swupdatePage(m) {
   head(m, 'swupdate');
-  const out = h('div', { class: 'list' }, loading()); m.append(out);
-  const r = await call('sw:list');
-  if (!r || r.error) { out.replaceChildren(errBox(r)); return; }
-  if (r.missing) { out.replaceChildren(h('p', { class: 'wr' }, T('swNoWinget'))); return; }
-  if (!r.items.length) { out.replaceChildren(h('p', { class: 'ok' }, T('swNone'))); return; }
-  out.replaceChildren(...r.items.map((u) => { const b = h('button', { onclick: async () => {
-    if (!(await confirmBox(T('swConfirm') + ' ' + u.name + ' ' + u.version + ' > ' + u.available + '?', [], T('swUpdate')))) return;
-    b.disabled = true; const x = await runJob(T('swUpdate') + ' ' + u.name, () => call('sw:upgrade', u.id)); if (!x) { b.disabled = false; return; }
-    toast(x.ok ? T('swDone') : (T('failed') + ': ' + (x.msg || '')), 9000); if (x.ok) b.closest('.item').remove(); else { b.disabled = false; b.textContent = T('swUpdate'); }
-  } }, T('swUpdate')); return item(u.name, u.id + '  |  ' + u.version + '  >  ' + u.available, b); }));
+  const status = h('div', { class: 'card measured-task', role: 'status', hidden: true });
+  const phase = h('p', {}), meter = h('progress', { hidden: true, max: 100, 'aria-label': T('swProgress') });
+  const detail = h('p', { class: 'muted measured-technical' });
+  status.append(h('b', {}), phase, meter, detail);
+  const out = h('div', { class: 'list' });
+  let items = [], loadingList = false;
+  const refresh = h('button', { class: 'sec', onclick: load }, T('swRefreshList'));
+  m.append(status, h('div', { class: 'row' }, refresh), out);
+  const outcomes = { done: 'swFinished', restart: 'swRestart', restartRetry: 'swRestartRetry', restarting: 'swRestarting', noUpdate: 'swNotApplicable', missing: 'swNoWinget', timeout: 'swTimeout', busy: 'jobBusy' };
+  swPaint = () => {
+    if (!status.isConnected) return;
+    refresh.disabled = !!swRun?.busy || loadingList;
+    for (const b of out.querySelectorAll('button')) b.disabled = !!swRun?.busy || (swRun?.needsRefresh && b.dataset.packageId === swRun.id);
+    status.hidden = !swRun;
+    if (!swRun) return;
+    status.firstChild.textContent = swRun.name;
+    const { busy, progress: p, result: r } = swRun;
+    if (!busy) {
+      phase.className = r?.ok ? 'ok' : 'wr';
+      phase.textContent = T(outcomes[r?.status] || 'swFailed');
+      meter.hidden = true;
+      detail.replaceChildren(h('bdi', { dir: 'auto' }, [r?.msg || r?.error, r?.code].filter(Boolean).join(' · ')));
+      detail.hidden = !detail.textContent;
+      return;
+    }
+    phase.className = '';
+    const pct = p.pct ?? p.estimate;
+    const known = Number.isFinite(pct);
+    const phases = { starting: 'swStarting', preparing: 'swPreparing', download: 'swDownloading', verify: 'swVerifying', install: 'swInstalling' };
+    const measure = [known ? (p.pct == null ? '≈ ' : '') + pct + '%' : '', p.amount].filter(Boolean).join(' · ');
+    phase.replaceChildren(T(phases[p.phase] || 'swStarting'), ' · ', measure ? h('bdi', { dir: 'ltr' }, measure) : T('swPercentUnavailable'));
+    meter.hidden = !known;
+    if (known) meter.value = pct;
+    detail.replaceChildren(p.text ? h('bdi', { dir: 'auto' }, p.text) : null); detail.hidden = !p.text;
+  };
+  async function install(u) {
+    if (swRun?.busy || !(await confirmBox(T('swConfirm') + ' ' + u.name + ' ' + u.version + ' > ' + u.available + '?', [], T('swUpdate'))) || swRun?.busy) return;
+    const step = swRun = { id: u.id, name: u.name, busy: true, progress: { phase: 'starting' } };
+    swPaint();
+    const off = window.api.on('sw:progress', (next) => {
+      step.progress = next.phase !== step.progress.phase || next.pct != null || next.amount ? next : { ...step.progress, ...next };
+      swPaint();
+    });
+    try { step.result = await call('sw:upgrade', u.id); }
+    catch (_) { step.result = { status: 'failed' }; }
+    finally { off(); step.busy = false; }
+    step.needsRefresh = step.result?.status === 'timeout';
+    if (step.result?.ok || ['restart', 'restarting', 'noUpdate'].includes(step.result?.status)) {
+      // Reopening or refreshing reads WinGet again; the outcome remains visible even when its row is gone.
+      items = items.filter((a) => a.id !== u.id);
+      if (out.isConnected) draw();
+    }
+    if (!out.isConnected && !step.needsRefresh) void swReload();
+    swPaint();
+  }
+  function draw() {
+    out.replaceChildren(...(items.length ? items.map((u) => item(u.name, u.id + '  |  ' + u.version + '  >  ' + u.available, h('button', { 'data-package-id': u.id, onclick: () => install(u) }, T('swUpdate')))) : [h('p', { class: 'muted' }, T('swNone'))]));
+    swPaint();
+  }
+  async function load() {
+    if (loadingList) return;
+    loadingList = true; swPaint(); out.replaceChildren(loading());
+    let r;
+    try { r = await call('sw:list'); }
+    catch (_) { r = null; }
+    loadingList = false;
+    if (!out.isConnected) return;
+    if (r?.missing) out.replaceChildren(h('p', { class: 'wr', role: 'status' }, T('swNoWinget')));
+    else if (!Array.isArray(r?.items)) out.replaceChildren(h('p', { class: 'wr', role: 'status' }, T('swListFailed')), r?.detail || r?.code ? h('p', { class: 'muted measured-technical', dir: 'auto' }, [r.detail, r.code].filter(Boolean).join(' · ')) : null);
+    else { items = r.items; if (swRun) swRun.needsRefresh = false; draw(); }
+    swPaint();
+  }
+  swReload = () => { if (out.isConnected) return load(); };
+  swPaint();
+  if (swRun?.busy) {
+    // Avoid another WinGet lookup while the installer is holding the source/application.
+    out.replaceChildren(h('p', { class: 'muted' }, T('swRefreshAfter')));
+  } else await load();
 }
 
 // ---------- Context menu ----------

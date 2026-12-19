@@ -47,7 +47,8 @@ let lastScan = new Map();
 const canBulkClean = (i) => i.info?.status === 'found' && (i.size > 0 || i.count > 0);
 const bulkChoice = new Map();
 const manualTemp = new Set(['user_temp', 'win_temp']);
-let lastBig = [];
+let lastBig = new Map(), bigScan = null;
+const bigChoices = { drive: new Set(), folder: new Set() };
 let lastRelease = null;
 const prog = (p) => send('job:progress', p);
 const send = (ch, d) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(ch, d); };
@@ -430,9 +431,48 @@ h('lo:clean', async (token, ids) => {
 h('lo:undo', (ts) => leftovers.undo(dataDir(), ts || leftovers.lastBackup(dataDir())));
 h('lo:bin', () => { try { spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
 
-h('disk:big', async (minMB) => { const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100))); lastBig = r.files.map((f) => f.path); return { files: r.files, total: r.total, info: r.info }; });
-h('disk:reveal', (p) => { if (lastBig.includes(p)) { shell.showItemInFolder(p); return true; } return false; });
-h('disk:trash', async (p) => { if (!lastBig.includes(p)) return false; try { await shell.trashItem(p); } catch (_) { return false; } lastBig = lastBig.filter((x) => x !== p); return true; });
+h('disk:bigDrives', async () => {
+  const r = await tune.volumes();
+  bigChoices.drive = new Set((r.items || []).map(({ root }) => root));
+  return r;
+});
+h('disk:bigPick', async () => {
+  const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'] });
+  const p = r.filePaths?.[0];
+  if (r.canceled || typeof p !== 'string' || !path.isAbsolute(p)) return null;
+  bigChoices.folder.clear(); bigChoices.folder.add(p); return p;
+});
+h('disk:big', async (minMB, scope) => {
+  if (bigScan) return { error: 'twBusy' };
+  lastBig = new Map();
+  const where = scope?.where ?? 'common';
+  if (where !== 'common' && (!Object.hasOwn(bigChoices, where) || !bigChoices[where].has(scope.path))) return { error: 'bigInvalidScope' };
+  const job = bigScan = { cancelled: false };
+  try {
+    const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100)), 100, process.env, {
+      roots: where === 'common' ? undefined : [scope.path],
+      cancelled: () => job.cancelled,
+      onProgress: (p) => send('disk:bigProgress', p)
+    });
+    const common = cleaner.allowedRoots([{ roots: cleaner.bigCommonRoots() }]);
+    const files = r.files.map(({ identity, ...f }) => {
+      // Expanding the scan doesn't expand removal. Outside the existing personal folders, results are read-only.
+      const canTrash = !r.stopped && cleaner.isInside(f.path, common) && shred.check(f.path, selfDirs()).ok;
+      lastBig.set(f.path, { identity, canTrash });
+      return { ...f, canTrash };
+    });
+    return { files, roots: r.roots, total: r.total, stopped: r.stopped, info: r.info };
+  } finally { bigScan = null; }
+});
+h('disk:bigStop', () => { if (!bigScan) return false; bigScan.cancelled = true; return true; });
+h('disk:reveal', (p) => { if (!lastBig.has(p)) return false; shell.showItemInFolder(p); return true; });
+h('disk:trash', async (p) => {
+  const f = lastBig.get(p);
+  if (bigScan || !f?.canTrash) return false;
+  // The shell action may take time. Consume this authorization so double clicks cannot trash twice.
+  lastBig.delete(p);
+  return (await shred.trash(p, selfDirs(), f.identity)).ok;
+});
 
 h('shred:pick', async () => {
   const r = await dialog.showOpenDialog(mainWin, { properties: ['openFile', 'multiSelections'] });
@@ -454,7 +494,7 @@ h('score', async () => {
 
 // ---- updates: check (manual or by frequency), download with retries, install now / download only / install when the app closes ----
 const UPD_DIR = () => path.join(app.getPath('temp'), 'bplus-wt-update');
-let updCandidate = null, updPending = false, updStarted = false, updFetching = false;
+let updCandidate = null, updPending = false, updStarted = false, updFetching = false, updLaunching = false;
 const relView = (r) => r && { tag: r.tag, notes: r.notes, prerelease: r.prerelease, page: r.page };
 async function doCheck(auto) {
   const s = readSettings();
@@ -473,14 +513,23 @@ h('update:install', async (mode, expectedTag) => {
   if (release.prerelease && !readSettings().includePre) return { error: 'noRelease' };
   if (expectedTag !== release.tag) return { error: 'noRelease' };
   if (!updater.validSha(release.sha256)) return { error: 'checksum' };
-  if (updFetching) return { error: 'download' };
+  if (updFetching || updLaunching || updStarted) return { error: 'busy' };
   updCandidate = null; updPending = false; updFetching = true;
   const s = readSettings(); const how = mode === 'now' ? 'now' : s.updDownloadOnly ? 'download' : s.updOnClose ? 'close' : 'now';
   const stage = (o) => send('update:stage', o);
   let file;
   try {
-    stage({ s: 'download', n: 1 });
-    file = await updater.download(release, UPD_DIR(), (p) => send('update:progress', p), { onTry: (i, n, last) => stage({ s: 'download', n: i, of: n, last: last ? String(last.message || last) : '' }) });
+    let lastPulse = 0;
+    file = await updater.download(release, UPD_DIR(), undefined, {
+      onTry: (i, n) => { lastPulse = 0; stage({ s: 'download', n: i, of: n }); },
+      onRetry: (i, n) => stage({ s: 'retry', n: i, of: n }),
+      onCacheCheck: () => stage({ s: 'cache' }),
+      onVerify: () => stage({ s: 'verify' }),
+      onTransfer: ({ got, total }) => {
+        const now = Date.now();
+        if (now - lastPulse >= 125 || (total && got === total)) { lastPulse = now; send('update:progress', { got, total }); }
+      }
+    });
   } catch (e) { logLine({ t: Date.now(), update: { tag: release.tag, stage: 'download', error: String(e.message || e) } }); return { error: e.code === 'checksum' ? 'checksum' : 'download', detail: String(e.message || e), dir: UPD_DIR() }; }
   finally { updFetching = false; }
   const candidate = updCandidate = { file, tag: release.tag, sha256: release.sha256, prerelease: release.prerelease }; stage({ s: 'verified' });
@@ -489,14 +538,18 @@ h('update:install', async (mode, expectedTag) => {
   return launchUpdate(candidate);
 });
 async function launchUpdate(candidate) {
-  const { file, tag } = candidate;
-  send('update:stage', { s: 'launch' });
-  const r = await updater.installVerified(candidate, { openPath: (f) => shell.openPath(f) });
-  logLine({ t: Date.now(), update: { tag, file, ok: r.ok, via: r.via, reason: r.reason, detail: r.detail, rounds: r.rounds } });
-  if (!r.ok) { if (!['cancelled','checksum'].includes(r.reason)) shell.showItemInFolder(file); return { error: r.reason, detail: r.detail || '', dir: path.dirname(file) }; }
-  updStarted = true;
-  if (r.via !== 'open') setTimeout(() => app.quit(), 1500); // when it was opened by hand the installer closes the app itself
-  return { ok: true, via: r.via };
+  if (updFetching || updLaunching || updStarted) return { error: 'busy' };
+  updLaunching = true;
+  try {
+    const { file, tag } = candidate;
+    send('update:stage', { s: 'verifyLaunch' });
+    const r = await updater.installVerified(candidate, { openPath: (f) => shell.openPath(f), onVerified: () => send('update:stage', { s: 'launch' }) });
+    logLine({ t: Date.now(), update: { tag, file, ok: r.ok, via: r.via, reason: r.reason, detail: r.detail, rounds: r.rounds } });
+    if (!r.ok) { if (!['cancelled','checksum'].includes(r.reason)) shell.showItemInFolder(file); return { error: r.reason, detail: r.detail || '', dir: path.dirname(file) }; }
+    updStarted = true;
+    if (r.via !== 'open') setTimeout(() => app.quit(), 1500); // when it was opened by hand the installer closes the app itself
+    return { ok: true, via: r.via };
+  } finally { updLaunching = false; }
 }
 h('update:installFile', async () => { if (!updCandidate) return { error: 'noFile' }; if (updCandidate.prerelease && !readSettings().includePre) return { error: 'noRelease' }; updPending = false; return launchUpdate(updCandidate); }); // retry, or install what "download only" saved
 h('update:cancelOnClose', () => { updPending = false; return true; });
@@ -597,7 +650,13 @@ h('game:apps', async () => ({ apps: await tools.gameApps(), active: tools.gameAc
 h('game:start', (ids, power) => tools.gameStart(dataDir(), (ids || []).map(Number), !!power, prog));
 h('game:stop', () => tools.gameStop());
 h('sw:list', () => tools.wingetList());
-h('sw:upgrade', (id) => tools.wingetUpgrade(String(id), prog));
+let swUpdating = false;
+h('sw:upgrade', async (id) => {
+  if (swUpdating) return { ok: false, status: 'busy' };
+  swUpdating = true;
+  try { return await tools.wingetUpgrade(String(id), (p) => send('sw:progress', p)); }
+  finally { swUpdating = false; }
+});
 h('ctx:list', (force) => cached('ctx', () => tools.ctxList(), !!force));
 h('ctx:set', async (c, b) => { const r = await tools.ctxSet(dataDir(), String(c), !!b); if (r.ok) cache.delete('ctx'); return r; });
 h('health:list', (force) => cached('health2', async () => { const r = await tune.driveHealth(); if (r.error) setImmediate(() => cache.delete('health2')); return r; }, !!force));

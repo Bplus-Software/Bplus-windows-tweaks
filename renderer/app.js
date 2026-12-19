@@ -505,27 +505,93 @@ async function apps(m) {
 }
 
 // ---------- Big files ----------
+const bigModel = { where: 'common', path: null, min: 100, kind: '', result: null, active: false, picking: false, progress: null, stopping: false };
+let bigPaint = () => {};
 async function disk(m) {
   m.append(h('h1', {}, T('diskTitle')), h('p', { class: 'sub' }, T('diskSub')));
-  const min = h('input', { type: 'number', value: 100, min: 10, max: 5000, style: 'width:100px' });
+  const b = bigModel;
+  const min = h('input', { type: 'number', value: b.min, min: 10, max: 5000, step: 1, style: 'width:100px', 'aria-label': T('minSize'), oninput: () => { b.min = min.value; b.result = null; bigPaint(); } });
   const out = h('div', { class: 'list' });
-  async function go2() {
-    out.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
-    const r = await call('disk:big', +min.value);
-    const l = Array.isArray(r) ? r : r?.files;
+  const status = h('p', { class: 'muted', role: 'status' });
+  const where = h('select', { class: 'big-scope', 'aria-label': T('bigWhere') }, h('option', { value: 'common' }, T('dupWhereCommon')), h('option', { value: 'folder' }, T('dupWhereFolder')));
+  const folder = h('button', { class: 'sec', onclick: pick }, T('dupChangeFolder'));
+  const folderName = h('span', { class: 'muted tw-path', dir: 'auto' });
+  const volumeNote = h('p', { class: 'muted' });
+  const kind = h('select', { 'aria-label': T('bigKind'), onchange: () => { b.kind = kind.value; paintResults(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v, selected: b.kind === v }, t)));
+  const scan = h('button', { onclick: start }, T('scan'));
+  const stop = h('button', { class: 'sec', hidden: true, onclick: async () => { b.stopping = true; bigPaint(); await call('disk:bigStop'); } }, T('bigStop'));
+  const value = () => b.where === 'drive' ? 'drive:' + b.path : b.where;
+  const paint = bigPaint = (results = true) => {
+    if (!out.isConnected) return;
+    where.value = value();
+    where.disabled = folder.disabled = scan.disabled = b.active || b.picking;
+    min.disabled = b.active;
+    folder.hidden = b.where !== 'folder';
+    folderName.textContent = b.where === 'folder' ? b.path : '';
+    stop.hidden = !b.active;
+    stop.disabled = b.stopping;
+    status.textContent = b.stopping ? T('bigStopping') : b.active ? (b.progress ? T('bigScanningCounts').replace('{files}', twNum(b.progress.checked)).replace('{folders}', twNum(b.progress.dirs)) : T('bigScanning')) : '';
+    if (results) paintResults();
+  };
+  async function pick() {
+    b.picking = true; bigPaint(false);
+    try {
+      const p = await call('disk:bigPick');
+      if (typeof p === 'string') { b.where = 'folder'; b.path = p; b.result = null; }
+      else if (p?.error) toast(T('bigInvalidScope'));
+    } catch (_) { toast(T('bigInvalidScope')); }
+    finally { b.picking = false; bigPaint(); }
+  }
+  where.addEventListener('change', () => {
+    const next = where.value;
+    if (next === 'folder') { void pick(); return; }
+    b.where = next.startsWith('drive:') ? 'drive' : 'common';
+    b.path = b.where === 'drive' ? next.slice(6) : null;
+    b.result = null; bigPaint();
+  });
+  async function start() {
+    if (b.active || b.picking || !min.reportValidity()) return;
+    b.active = true; b.result = b.progress = null;
+    bigPaint();
+    const off = window.api.on('disk:bigProgress', (p) => { b.progress = p; bigPaint(false); });
+    try { b.result = await call('disk:big', +min.value, { where: b.where, path: b.path }); }
+    catch (_) { b.result = { error: 'failed' }; }
+    finally { off(); b.active = b.stopping = false; bigPaint(); }
+  }
+  function paintResults() {
+    const r = b.result;
+    if (!r) { out.replaceChildren(); return; }
+    const l = Array.isArray(r) ? r : r.files;
     if (!Array.isArray(l)) { out.replaceChildren(twError(r)); return; }
     const kinds = { videos: /\.(mp4|mkv|avi|mov|wmv|webm|ts)$/i, archives: /\.(iso|zip|rar|7z|tar|gz|img|vhdx?)$/i };
-    const shown = l.filter((f) => !bigKind || (bigKind === 'other' ? !kinds.videos.test(f.path) && !kinds.archives.test(f.path) : kinds[bigKind].test(f.path)));
-    const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ' + fmt(shown.reduce((x, f) => x + f.size, 0)));
-    out.replaceChildren(r.info ? h('p', { class: ['partial','unavailable'].includes(r.info.status) ? 'wr' : 'muted', role: 'status' }, twScanState(r.info), ' · ', twScanCounts(r.info)) : null,
+    const shown = l.filter((f) => !b.kind || (b.kind === 'other' ? !kinds.videos.test(f.path) && !kinds.archives.test(f.path) : kinds[b.kind].test(f.path)));
+    const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ', h('bdi', { dir: 'ltr' }, fmt(shown.reduce((x, f) => x + f.size, 0))));
+    out.replaceChildren(r.info ? h('p', { class: ['partial','unavailable'].includes(r.info.status) ? 'wr' : 'muted', role: 'status' }, r.stopped ? T('bigStopped') : twScanState(r.info), ' · ', twScanCounts(r.info)) : null,
       r.total > l.length ? h('p', { class: 'muted' }, tw('ScanTopFiles').replace('{shown}', twNum(l.length)).replace('{total}', twNum(r.total))) : null,
-      shown.length || ['found','empty'].includes(r.info?.status) ? tot : null, ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
-      h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
-      h('button', { class: 'danger', onclick: async (e) => { const target = e.currentTarget; if (await confirmBox(T('toBin') + '?', [f.path], T('toBin'))) { const ok = await call('disk:trash', f.path); if (ok === true) target.closest('.item')?.remove(); else toast(T('failed')); } } }, T('toBin')))) : bigKind && l.length ? [h('p', { class: 'muted' }, T('none'))] : []));
+      shown.some((f) => f.canTrash === false) && !r.stopped ? h('p', { class: 'muted' }, T('bigOutsideReadOnly')) : null,
+      shown.length || ['found','empty'].includes(r.info?.status) ? tot : null,
+      ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, h('bdi', { dir: 'auto' }, f.path.split(/[\\/]/).pop())), h('span', { title: f.path }, h('bdi', { dir: 'auto' }, f.path))), h('span', { class: 'sz' }, h('bdi', { dir: 'ltr' }, fmt(f.size))),
+        h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
+        f.canTrash === true ? h('button', { class: 'danger', onclick: async () => {
+          if (!(await confirmBox(T('toBin') + '?', [f.path], T('toBin')))) return;
+          const ok = await call('disk:trash', f.path);
+          if (ok !== true) { toast(T('bigTrashFailed')); return; }
+          r.files = r.files.filter((item) => item.path !== f.path); r.total = Math.max(0, r.total - 1); bigPaint();
+        } }, T('toBin')) : null)) : b.kind && l.length ? [h('p', { class: 'muted' }, T('none'))] : []));
   }
-  let bigKind = '';
-  const kindSel = h('select', { onchange: (e) => { bigKind = e.target.value; go2(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v }, t)));
-  m.append(h('div', { class: 'row' }, h('span', { class: 'muted' }, T('minSize')), min, kindSel, h('button', { onclick: go2 }, T('scan'))), out);
+  const controls = h('div', { class: 'card measured-task' }, h('div', { class: 'row' }, h('span', { class: 'muted' }, T('bigWhere')), where, folder, folderName), volumeNote,
+    h('div', { class: 'row' }, h('span', { class: 'muted' }, T('minSize')), min, kind, scan, stop), status);
+  m.append(controls, out);
+  if (b.where === 'drive') where.append(h('option', { value: value() }, T('dupWhereDrive') + ' ' + b.path));
+  paint();
+  volumeNote.textContent = T('bigDrivesLoading');
+  const drives = await call('disk:bigDrives').catch(() => null);
+  if (!controls.isConnected) return;
+  where.querySelectorAll('option').forEach((o) => { if (o.value.startsWith('drive:')) o.remove(); });
+  for (const d of drives?.items || []) where.append(h('option', { value: 'drive:' + d.root }, T('dupWhereDrive') + ' ' + d.root + (d.name ? ' · ' + d.name : '')));
+  if (b.where === 'drive' && !Array.from(where.options).some((o) => o.value === value())) where.append(h('option', { value: value() }, T('dupWhereDrive') + ' ' + b.path));
+  volumeNote.textContent = !drives || drives.error ? T('bigDrivesUnavailable') : '';
+  paint(false);
 }
 
 // ---------- Restore ----------
@@ -554,6 +620,7 @@ async function restore(m) {
 }
 
 // ---------- Settings ----------
+let selfRun = null, selfPaint = () => {};
 async function settings(m) {
   const s = state.boot.settings;
   const set = async (patch) => {
@@ -563,46 +630,72 @@ async function settings(m) {
   };
   m.append(h('h1', {}, T('setTitle')));
   const sel = (opts, cur, cb) => { const e = h('select', { onchange: (ev) => cb(ev.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === cur }, t))); return e; };
-  const stat = h('p', { class: 'muted' }); const prog = h('div', { class: 'bar', hidden: true }, h('i', { style: 'width:0' }));
-  const upd = h('div', {}); let rel = null;
-  const rows = (n) => h('div', { class: 'u-steps' }, ...n);
+  const stat = h('div', { class: 'muted update-state', role: 'status' });
+  const prog = h('progress', { hidden: true, max: 100, 'aria-label': T('u_stDl') });
+  const upd = h('div', {});
+  const checkButton = h('button', { onclick: () => check(false) }, T('checkNow'));
+  let rel = selfRun?.rel || null;
   function errorPanel(x) {
     if (x.error === 'checksum') { upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, T('u_checksum')), h('div', { class: 'row' }, h('button', { onclick: () => check(false) }, T('checkNow'))))); return; }
-    const why = x.error === 'cancelled' ? T('u_cancelled') : x.error === 'blocked' ? T('u_blocked') : x.error === 'download' ? T('u_dlFail') : x.error === 'noFile' ? T('u_noFile') : T('u_failGeneric');
-    const again = x.error === 'noRelease' ? () => check(false) : x.error === 'download' ? () => doInstall('now') : async () => finish(await call('update:installFile'));
-    upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, why),
-      x.detail ? h('p', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate;font-size:12px;word-break:break-word' }, x.detail) : null,
+    const why = ({ cancelled: 'u_cancelled', blocked: 'u_blocked', download: 'u_dlFail', noFile: 'u_noFile', busy: 'jobBusy' })[x.error] || 'u_failGeneric';
+    const again = ['noRelease', 'noFile', 'busy'].includes(x.error) ? () => check(false) : x.error === 'download' ? () => doInstall(selfRun?.mode || 'now') : () => doInstall('file');
+    upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, T(why)),
+      x.detail ? h('p', { class: 'muted measured-technical', dir: 'auto' }, x.detail) : null,
       x.error !== 'cancelled' && x.error !== 'download' ? h('p', { class: 'muted' }, T('u_fileSafe')) : null,
       h('div', { class: 'row' }, h('button', { onclick: again }, T('u_retry')), x.error !== 'cancelled' ? h('button', { class: 'sec', onclick: () => call('update:openDir') }, T('u_openFolder')) : null,
-        rel && rel.page ? h('button', { class: 'sec', onclick: () => call('open:link', rel.page) }, T('u_browser')) : null)));
+        rel?.page ? h('button', { class: 'sec', onclick: () => call('open:link', rel.page) }, T('u_browser')) : null)));
   }
   function finish(x) {
-    prog.hidden = true;
-    if (x && x.error) { stat.textContent = ''; errorPanel(x); return; }
-    if (x && x.downloaded) { stat.textContent = T('u_downloaded'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { onclick: async () => finish(await call('update:installFile')) }, T('u_installNow')), h('button', { class: 'sec', onclick: () => call('update:openDir') }, T('u_openFolder')))); return; }
-    if (x && x.onClose) { stat.textContent = T('u_onCloseSet'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { await call('update:cancelOnClose'); stat.textContent = T('u_onCloseOff'); upd.replaceChildren(); } }, T('u_cancelOnClose')))); return; }
-    if (x?.ok !== true) { errorPanel({ error: 'unknown' }); return; }
-    stat.textContent = T('u_launched'); upd.replaceChildren();
+    if (x?.error || x?.ok !== true) { stat.textContent = ''; errorPanel(x?.error ? x : { error: 'unknown' }); return; }
+    if (x.downloaded) { stat.textContent = T('u_downloaded'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { onclick: () => doInstall('file') }, T('u_installNow')), h('button', { class: 'sec', onclick: () => call('update:openDir') }, T('u_openFolder')))); return; }
+    if (x.onClose) { stat.textContent = T('u_onCloseSet'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { await call('update:cancelOnClose'); selfRun = { cancelledClose: true }; selfPaint(); } }, T('u_cancelOnClose')))); return; }
+    stat.textContent = T('uInstallerStarted'); upd.replaceChildren();
   }
+  selfPaint = () => {
+    if (!stat.isConnected || !selfRun) return;
+    const { busy, stage, transfer, result, cancelledClose } = selfRun;
+    checkButton.disabled = busy === true;
+    prog.hidden = true;
+    if (cancelledClose) { stat.textContent = T('u_onCloseOff'); upd.replaceChildren(); return; }
+    if (!busy) { finish(result); return; }
+    const key = { start: 'uPreparing', download: 'uDownloading', retry: 'uRetrying', cache: 'uCheckingCache', verify: 'uVerifying', verified: 'uVerified', verifyLaunch: 'uVerifying', launch: 'uStartingInstaller' }[stage.s] || 'uPreparing';
+    let message = T(key);
+    if (stage.of && stage.n) message += ' · ' + T('u_attempt').replace('{n}', stage.n).replace('{of}', stage.of);
+    let measured = null;
+    if (stage.s === 'download') {
+      const known = transfer?.total > 0 && transfer.got <= transfer.total;
+      if (known) {
+        const pct = Math.floor(100 * transfer.got / transfer.total);
+        measured = h('bdi', { dir: 'ltr' }, pct + '% · ' + fmt(transfer.got) + ' / ' + fmt(transfer.total));
+        prog.value = pct; prog.hidden = false;
+      } else if (transfer) { message += ' · ' + T('uTotalUnknown'); measured = h('bdi', { dir: 'ltr' }, fmt(transfer.got)); }
+      else message += ' · ' + T('uWaitingForBytes');
+    }
+    stat.replaceChildren(message, measured ? ' · ' : null, measured);
+    upd.replaceChildren();
+  };
   async function doInstall(mode) {
-    upd.querySelectorAll('button').forEach((b) => { b.disabled = true; }); prog.hidden = false; prog.firstChild.style.width = '0';
-    const steps = { download: [T('u_stDl'), 'run'], verify: [T('u_stVerify'), 'wait'], launch: [T('u_stLaunch'), 'wait'] };
-    const paint = () => stat.replaceChildren(...Object.values(steps).map(([t, st]) => h('div', { class: st === 'done' ? 'ok' : st === 'run' ? '' : 'muted' }, (st === 'done' ? '\u2713 ' : st === 'run' ? '\u25B6 ' : '\u25CB ') + t)));
-    paint();
-    const o1 = window.api.on('update:progress', (p) => { prog.firstChild.style.width = Math.round(p * 100) + '%'; steps.download[0] = T('u_stDl') + ' ' + Math.round(p * 100) + '%'; paint(); });
-    const o2 = window.api.on('update:stage', (e) => {
-      if (e.s === 'download' && e.of && e.n > 1) steps.download[0] = T('u_stDl') + ' (' + T('u_attempt').replace('{n}', e.n).replace('{of}', e.of) + ')';
-      if (e.s === 'verified') { steps.download[1] = 'done'; steps.verify[1] = 'done'; steps.launch[1] = mode === 'now' || !state.boot.settings.updDownloadOnly && !state.boot.settings.updOnClose ? 'run' : 'wait'; }
-      if (e.s === 'launch') { steps.download[1] = 'done'; steps.verify[1] = 'done'; steps.launch[1] = 'run'; }
-      paint();
-    });
-    const x = await call('update:install', mode, rel?.tag); o1(); o2(); finish(x);
+    if (selfRun?.busy) return;
+    const job = selfRun = { busy: true, rel, mode, stage: { s: 'start' }, transfer: null };
+    selfPaint();
+    const o1 = window.api.on('update:progress', (p) => { if (job.stage.s !== 'download') return; job.transfer = p; selfPaint(); });
+    const o2 = window.api.on('update:stage', (e) => { job.stage = e; job.transfer = null; selfPaint(); });
+    try { job.result = mode === 'file' ? await call('update:installFile') : await call('update:install', mode, rel?.tag); }
+    catch (_) { job.result = { error: 'unknown' }; }
+    finally { o1(); o2(); job.busy = false; selfPaint(); }
   }
   async function check(auto) {
-    stat.textContent = '...'; upd.replaceChildren(); prog.hidden = true;
-    const r = await call(auto ? 'update:auto' : 'update:check');
-    if (r.skip) { stat.textContent = ''; return; }
-    if (r.error) { stat.textContent = T('updateFail') + ': ' + r.error; return; }
+    if (selfRun?.busy || checkButton.disabled) return;
+    selfRun = null; rel = null;
+    checkButton.disabled = true;
+    stat.textContent = T('uChecking'); upd.replaceChildren(); prog.hidden = true;
+    let r;
+    try { r = await call(auto ? 'update:auto' : 'update:check'); }
+    catch (_) { r = { error: T('failed') }; }
+    finally { checkButton.disabled = false; }
+    if (!stat.isConnected) return;
+    if (r?.skip) { stat.textContent = ''; return; }
+    if (!r || r.error) { stat.textContent = T('updateFail') + (r?.error ? ': ' + r.error : ''); return; }
     if (!r.newer) { stat.textContent = T('upToDate') + ' (' + r.current + ')'; return; }
     rel = r.latest;
     if (r.checksumRequired) { stat.textContent = ''; errorPanel({ error: 'checksum' }); return; }
@@ -624,7 +717,7 @@ async function settings(m) {
     h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('updates') + '  |  ' + T('version') + ' ' + state.boot.version),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.autoCheck, onchange: (e) => set({ autoCheck: e.target.checked }) }), T('autoCheck')),
       h('div', { class: 'row' }, h('span', {}, T('u_channel')), sel([['stable', T('u_stable')], ['pre', T('u_pre')]], s.includePre ? 'pre' : 'stable', (v) => set({ includePre: v === 'pre' }))),
-      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: () => check(false) }, T('checkNow')), h('button', { class: 'sec', id: 'advBtn', onclick: (ev) => { state.updAdv = !state.updAdv; adv.hidden = !state.updAdv; ev.target.textContent = (state.updAdv ? '\u25BE ' : '\u25B8 ') + T('u_advanced'); } }, (state.updAdv ? '\u25BE ' : '\u25B8 ') + T('u_advanced'))), stat, prog, upd, adv),
+      h('div', { class: 'row', style: 'margin-top:10px' }, checkButton, h('button', { class: 'sec', id: 'advBtn', onclick: (ev) => { state.updAdv = !state.updAdv; adv.hidden = !state.updAdv; ev.target.textContent = (state.updAdv ? '\u25BE ' : '\u25B8 ') + T('u_advanced'); } }, (state.updAdv ? '\u25BE ' : '\u25B8 ') + T('u_advanced'))), stat, prog, upd, adv),
     h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('trayTitle')),
       (() => { const st = h('input', { type: 'checkbox', checked: !!s.trayStart, disabled: !s.tray });
         const kp = h('input', { type: 'checkbox', checked: !!s.tray, onchange: async (e) => { const r = await call('tray:set', { tray: e.target.checked }); if (r && r.ok) { Object.assign(state.boot.settings, r.settings); st.disabled = !r.settings.tray; st.checked = !!r.settings.trayStart; } else { e.target.checked = !e.target.checked; toast(T('failed')); } } });
@@ -636,6 +729,7 @@ async function settings(m) {
     h('div', { class: 'card' }, h('h3', {}, T('about')), h('p', {}, 'B+ Windows Tweaks ' + state.boot.version + '  |  Bplus Software'), h('p', { class: 'muted' }, T('developedBy') + ' Basem Helmy (أبو عمر)  |  basem.sadoun@gmail.com'), h('p', { class: 'muted' }, T('fatherPrayer')),
       h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'mailto:basem.sadoun@gmail.com') }, T('contactMail')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://www.facebook.com/share/1Dc1WUNHUF/') }, T('facebookPage')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://youtube.com/@basem.sadoun') }, T('youtubeCh'))),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software') }, T('githubPage')), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')))));
+  selfPaint();
 }
 
 function bootSettings(s) {
