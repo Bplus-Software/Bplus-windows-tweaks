@@ -7,7 +7,7 @@
   "author": "Bplus Software",
   "license": "UNLICENSED",
   "scripts": {
-    "test": "node test/run.js && node test/run2.js && node test/force.js && node test/review.js && node test/boot-review.js && node test/tune.js",
+    "test": "node test/run.js && node test/run2.js && node test/force.js && node test/review.js && node test/boot-review.js && node test/tune.js && node test/cleaner-coverage.js",
     "smoke": "xvfb-run -a electron --no-sandbox test/smoke.js",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "smoke:startup": "electron test/startup-ui.js",
