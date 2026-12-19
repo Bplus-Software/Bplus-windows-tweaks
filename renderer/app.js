@@ -241,6 +241,7 @@ function cleanList(groups, container, state2, manual = false) {
   const items = () => state2.items || []; // read live: the list is filled after the scan, not when the page opens
   const sel = state2.sel;
   const sum = () => items().filter((i) => sel[i.id]).reduce((a, i) => a + i.size, 0);
+  const canSelect = (i) => i.info?.status === 'action' || (['found', undefined].includes(i.info?.status) && !!(i.count || i.size));
   const label = h('b', {});
   const upd = () => { label.textContent = T('selected') + ': ' + fmt(sum()); btn.disabled = !items().some((i) => sel[i.id]); };
   const btn = h('button', { onclick: async () => {
@@ -251,27 +252,33 @@ function cleanList(groups, container, state2, manual = false) {
     if (!(await confirmBox(T('confirmClean') + ' (' + fmt(sum()) + ')', notes, T('cleanSelected')))) return;
     btn.disabled = true; btn.textContent = T('analyzing');
     const r = await call('clean:run', ids);
-    if (r.error) toast(r.error); else toast(T('cleanedDone') + ': ' + T('freed') + ' ' + fmt(r.freed) + ', ' + r.deleted + ' ' + T('files') + ', ' + r.skipped + ' ' + T('skipped'), 9000);
+    if (r.error) toast(T(r.error)); else toast(T('cleanedDone') + ': ' + T('freed') + ' ' + fmt(r.freed) + ', ' + r.deleted + ' ' + T('files') + ', ' + r.skipped + ' ' + T('skipped'), 9000);
     state2.items = null; await rescan();
   } }, T('cleanSelected'));
   async function rescan() {
     container.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
     const r = await call('clean:scan', groups);
-    if (r.error) { container.replaceChildren(h('p', { class: 'bd' }, r.error)); return; }
-    btn.textContent = T('cleanSelected'); state2.items = r; for (const i of r) if (sel[i.id] == null) sel[i.id] = !manual && i.safety === 'safe' && i.size + i.count > 0;
+    if (!Array.isArray(r)) { container.replaceChildren(twError(r)); return; }
+    btn.textContent = T('cleanSelected'); state2.items = r;
+    for (const i of r) {
+      if (!canSelect(i) || i.info?.status === 'action' || i.info?.status === 'partial') sel[i.id] = false;
+      else if (sel[i.id] == null) sel[i.id] = !manual && i.safety === 'safe';
+    }
     draw();
   }
   function draw() {
     const its = state2.items;
     container.replaceChildren(
       h('div', { class: 'list' }, its.map((i) => {
-        const cb = h('input', { type: 'checkbox', checked: !!sel[i.id], onchange: (e) => { sel[i.id] = e.target.checked; upd(); } });
+        const cb = h('input', { type: 'checkbox', checked: !!sel[i.id], disabled: !canSelect(i), 'aria-label': T('c_' + i.id), onchange: (e) => { sel[i.id] = e.target.checked; upd(); } });
         const sample = i.sample && i.sample.length ? h('details', {}, h('summary', {}, T('previewList') + ' (' + i.sample.length + (i.count > i.sample.length ? '+' : '') + ')'), i.sample.map((f) => h('div', {}, f.path + '  (' + fmt(f.size) + ')'))) : null;
         return h('div', { class: 'item' }, cb,
-          h('div', { class: 't' }, h('b', {}, T('c_' + i.id)), h('span', {}, T('c_' + i.id + '_w')), sample),
+          h('div', { class: 't' }, h('b', {}, T('c_' + i.id)), h('span', {}, T('c_' + i.id + '_w')),
+            i.info ? h('div', { class: ['partial','unavailable'].includes(i.info.status) ? 'wr' : 'muted', style: 'font-size:12px' }, twScanState(i.info)) : null,
+            twScanCounts(i.info) ? h('div', { class: 'muted', style: 'font-size:12px' }, twScanCounts(i.info)) : null, sample),
           i.admin && !(state.sys && state.sys.admin) ? h('span', { class: 'tag admin' }, T('needsAdmin')) : null,
           h('span', { class: 'tag ' + i.safety }, T(i.safety)),
-          h('span', { class: 'sz' }, i.id === 'recycle' || i.size ? fmt(i.size) : (i.count ? i.count + '' : '0 B')));
+          h('span', { class: 'sz' }, ['unavailable','absent','action'].includes(i.info?.status) ? '' : (i.id === 'recycle' || i.size ? fmt(i.size) : (i.count ? twNum(i.count) : '0 B'))));
       })),
       h('div', { class: 'row' }, btn, label));
     upd();
@@ -488,14 +495,17 @@ async function disk(m) {
   const out = h('div', { class: 'list' });
   async function go2() {
     out.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
-    const l = await call('disk:big', +min.value);
-    if (l.error) { out.replaceChildren(h('p', { class: 'bd' }, l.error)); return; }
+    const r = await call('disk:big', +min.value);
+    const l = Array.isArray(r) ? r : r?.files;
+    if (!Array.isArray(l)) { out.replaceChildren(twError(r)); return; }
     const kinds = { videos: /\.(mp4|mkv|avi|mov|wmv|webm|ts)$/i, archives: /\.(iso|zip|rar|7z|tar|gz|img|vhdx?)$/i };
     const shown = l.filter((f) => !bigKind || (bigKind === 'other' ? !kinds.videos.test(f.path) && !kinds.archives.test(f.path) : kinds[bigKind].test(f.path)));
     const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ' + fmt(shown.reduce((x, f) => x + f.size, 0)));
-    out.replaceChildren(tot, ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
+    out.replaceChildren(r.info ? h('p', { class: ['partial','unavailable'].includes(r.info.status) ? 'wr' : 'muted', role: 'status' }, twScanState(r.info), ' · ', twScanCounts(r.info)) : null,
+      r.total > l.length ? h('p', { class: 'muted' }, tw('ScanTopFiles').replace('{shown}', twNum(l.length)).replace('{total}', twNum(r.total))) : null,
+      shown.length || ['found','empty'].includes(r.info?.status) ? tot : null, ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
       h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
-      h('button', { class: 'danger', onclick: async (e) => { const target = e.currentTarget; if (await confirmBox(T('toBin') + '?', [f.path], T('toBin'))) { const ok = await call('disk:trash', f.path); if (ok === true) target.closest('.item')?.remove(); else toast(T('failed')); } } }, T('toBin')))) : [h('p', { class: 'muted' }, T('none'))]));
+      h('button', { class: 'danger', onclick: async (e) => { const target = e.currentTarget; if (await confirmBox(T('toBin') + '?', [f.path], T('toBin'))) { const ok = await call('disk:trash', f.path); if (ok === true) target.closest('.item')?.remove(); else toast(T('failed')); } } }, T('toBin')))) : bigKind && l.length ? [h('p', { class: 'muted' }, T('none'))] : []));
   }
   let bigKind = '';
   const kindSel = h('select', { onchange: (e) => { bigKind = e.target.value; go2(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v }, t)));

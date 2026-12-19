@@ -66,7 +66,8 @@ async function duplicatesPage(m) {
     if (!Array.isArray(r.groups)) {
       box.replaceChildren(h('p', { class: 'bd', role: 'status' }, r.error === 'dupUnavailable' ? T('dupUnavailable') : (r.error || T('failed'))), h('button', { onclick: go2 }, T('findDupes'))); return;
     }
-    if (!r.groups.length) { box.replaceChildren(h('p', { class: 'ok' }, T('dupNone')), h('button', { class: 'sec', onclick: go2 }, T('scan'))); return; }
+    const coverage = r.info ? h('p', { class: ['partial','unavailable'].includes(r.info.status) ? 'wr' : 'muted', role: 'status' }, twScanState(r.info), ' · ', twScanCounts(r.info)) : null;
+    if (!r.groups.length) { box.replaceChildren(coverage || h('p', { class: 'muted' }, T('dupNone')), h('button', { class: 'sec', onclick: go2 }, T('scan'))); return; }
     const del = Object.create(null); // No file is selected for removal by default.
     const all = r.groups.flatMap((g) => g.files);
     const lab = h('b', {});
@@ -78,7 +79,7 @@ async function duplicatesPage(m) {
       go2();
     } }, T('dupMove'));
     const upd = () => { const sel = all.filter((f) => del[f.path]); lab.textContent = T('selected') + ': ' + sel.length + '  |  ' + fmt(sel.reduce((a, f) => a + f.size, 0)); btn.disabled = !sel.length; };
-    box.replaceChildren(
+    box.replaceChildren(coverage,
       h('p', { class: 'muted' }, r.total + ' ' + T('dupGroups') + (r.total > r.groups.length ? ' (' + T('dupShown') + ' ' + r.groups.length + ')' : '')),
       ...r.groups.map((g) => h('div', { class: 'card', style: 'margin-bottom:10px' }, h('h3', {}, g.files.length + ' ' + T('dupCopies') + '  |  ' + fmt(g.files[0].size) + ' ' + T('dupEach')),
         ...g.files.map((f) => h('label', { class: 'item', style: 'margin:4px 0' }, h('input', { type: 'checkbox', checked: !!del[f.path], onchange: (e) => {

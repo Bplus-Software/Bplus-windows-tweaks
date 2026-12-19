@@ -5,6 +5,8 @@ const twPath = (p) => h('bdi', { dir: 'ltr', class: 'tw-path' }, p);
 const twSize = (bytes) => twPath(fmt(bytes));
 const twBadge = (text, tone = '') => h('span', { class: 'tw-badge ' + tone }, text);
 const twButton = (text, fn, cls = 'sec') => h('button', { class: cls, onclick: fn }, text);
+const twScanState = (info) => info ? tw(({ found: 'ScanFound', empty: 'ScanEmpty', partial: 'Partial', unavailable: 'ScanUnavailable', absent: 'ScanMissingLocation', action: 'ScanActionOnly' })[info.status] || 'ScanUnavailable') : '';
+const twScanCounts = (info) => !info || info.status === 'action' ? '' : [['ScanChecked', info.checked], ['ScanFolders', info.dirs], ['ScanExcluded', info.excluded], ['ScanProtected', info.protected], ['ScanAbsent', info.absent], ['ScanReadErrors', info.errors]].filter(([, n], i) => i < 2 || n).map(([key, n]) => tw(key) + ': ' + twNum(n || 0)).join(' · ');
 const twRow = (title, content, ...end) => h('div', { class: 'tw-item' }, h('div', { class: 'tw-info' }, h('b', {}, title), h('div', { class: 'muted' }, content)), ...end);
 const twCallout = (title, text, warn = false) => h('div', { class: 'tw-callout' + (warn ? ' warn' : '') }, h('b', {}, title), h('span', {}, text));
 const twMetrics = (rows) => h('div', { class: 'tw-metrics' }, rows.map(([title, value]) => h('div', {}, h('span', {}, title), h('strong', {}, value))));
@@ -181,9 +183,14 @@ function registryReview(m) {
     }
     const bar = twBar('', tw('RegSelectNote'), button); bar.firstElementChild.firstElementChild.replaceWith(count); update();
     const prev = twButton(tw('Prev'), () => { page--; render(); }), next = twButton(tw('Next'), () => { page++; render(); }); prev.disabled = page <= 0; next.disabled = page + 1 >= size;
-    out.replaceChildren(note, record.partial ? twCallout(tw('Partial'), tw('RegPartial'), true) : null,
+    const coverage = record.categories && h('details', { class: 'card tw-panel', ...(document.querySelector('#registry-coverage')?.open ? { open: true } : {}), id: 'registry-coverage' },
+      h('summary', {}, tw('ScanCoverage')), h('p', { class: 'muted' }, tw('RegScope')),
+      Object.entries(record.categories).map(([cat, x]) => twRow(T('rc_' + cat),
+        [['ScanChecked', x.checked], ['RegEligible', x.eligible], ['RegReadOnly', x.readOnly], ['ScanSources', x.sourcesRead], ['ScanAbsent', x.absent], ['ScanExcluded', x.excluded]].map(([k, v]) => tw(k) + ': ' + twNum(v)).join(' · '),
+        x.failed ? twBadge(tw('ScanReadError')) : null)));
+    out.replaceChildren(note, record.partial ? twCallout(tw('Partial'), record.capped ? tw('RegPartial') + ' ' + tw('ScanCapped') : tw('RegPartial'), true) : null, coverage,
       h('div', { class: 'row tw-between' }, h('b', {}, tw('RegAll')), twBadge(tw('RegNoAuto'))),
-      entries.length ? view : h('p', { class: 'muted' }, tw('RegNoResults')),
+      entries.length ? view : h('p', { class: 'muted' }, tw(record.partial ? 'ScanMissingResults' : 'RegNoResults')),
       size > 1 ? h('div', { class: 'row' }, prev, h('span', { class: 'muted' }, twNum(page + 1) + ' / ' + twNum(size)), next) : null, bar);
   }
   function outcome() {
@@ -246,7 +253,7 @@ function tempReviewPage(m, advancedClean) {
     const rows = scopes.map(([scope, title, p, age]) => {
       const x = results[scope];
       const change = h('input', { type: 'checkbox', 'aria-label': title, checked: !!checked[scope], disabled: !x?.count || busy, onchange: (e) => { checked[scope] = e.target.checked; draw(); } });
-      const why = h('span', {}, twPath(p), ' · ', age, scope === 'windows' ? ' · ' + tw('TempOptIn') : '');
+      const why = h('span', {}, twPath(x?.root || p), ' · ', age, scope === 'windows' ? ' · ' + tw('TempOptIn') : '', typeof x?.checked === 'number' ? h('div', {}, tw('ScanChecked') + ': ' + twNum(x.checked) + ' · ' + (x.partial ? tw('Partial') : x.count ? tw('ScanFound') : tw('ScanEmpty'))) : null);
       const row = twRow(title, why, h('b', {}, x?.error ? T(x.error) : x ? twSize(x.bytes) : tw('TempNotScanned')), x?.count ? twButton(tw('TempFiles'), () => files(scope, 0)) : twButton(T('scan'), () => scan(scope)));
       row.prepend(change); return row;
     });

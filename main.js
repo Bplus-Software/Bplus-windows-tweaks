@@ -44,6 +44,8 @@ function logLine(o) { try { fs.appendFileSync(logFile(), JSON.stringify(o) + '\n
 
 let mainWin = null;
 let lastScan = new Map();
+const canBulkClean = (i) => i.info?.status === 'found' && (i.size > 0 || i.count > 0);
+const bulkChoice = new Map();
 const manualTemp = new Set(['user_temp', 'win_temp']);
 let lastBig = [];
 let lastRelease = null;
@@ -61,7 +63,7 @@ app.on('second-instance', (_e, argv) => {
 
 async function autoClean() {
   const { items, store } = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates', ...manualTemp] });
-  const ids = items.filter((i) => i.safety === 'safe' && !manualTemp.has(i.id)).map((i) => i.id);
+  const ids = items.filter((i) => i.safety === 'safe' && !manualTemp.has(i.id) && canBulkClean(i)).map((i) => i.id);
   const r = await cleaner.clean(ids, store, { log: (o) => logLine({ ...o, auto: true }) });
   logLine({ t: Date.now(), auto: true, summary: { freed: r.freed, deleted: r.deleted, skipped: r.skipped } });
 }
@@ -262,13 +264,21 @@ h('sys:relaunchAdmin', async () => {
 h('clean:scan', async (groups, only) => {
   const g = Array.isArray(groups) && groups.every((x) => ['clean', 'privacy'].includes(x)) ? groups : ['clean'];
   const { items, store } = await cleaner.scan(g, (p) => send('clean:progress', p), process.env, { skip: only ? [...manualTemp] : ['duplicates', ...manualTemp], only: only || undefined });
-  for (const [k, v] of store) lastScan.set(k, v);
+  for (const i of items) {
+    const files = store.get(i.id) || [];
+    lastScan.set(i.id, files);
+    bulkChoice.delete(i.id);
+    if (canBulkClean(i) || i.info?.status === 'action') bulkChoice.set(i.id, files);
+  }
   return items;
 });
 h('clean:run', async (ids) => {
   const valid = cleaner.buildTargets().map((t) => t.id).filter((x) => x !== 'duplicates' && !manualTemp.has(x)); // duplicates go through dup:delete (per-file choice)
-  const sel = (ids || []).filter((x) => valid.includes(x));
-  const r = await cleaner.clean(sel, lastScan, { trash: (p) => shell.trashItem(p), log: logLine });
+  const sel = [...new Set(Array.isArray(ids) ? ids : [])];
+  if (!sel.length || sel.some((x) => !valid.includes(x) || !bulkChoice.has(x))) return { error: 'twRescan' };
+  const reviewed = new Map(sel.map((id) => [id, bulkChoice.get(id)]));
+  for (const id of sel) bulkChoice.delete(id);
+  const r = await cleaner.clean(sel, reviewed, { trash: (p) => shell.trashItem(p), log: logLine });
   logLine({ t: Date.now(), summary: { freed: r.freed, deleted: r.deleted, skipped: r.skipped }, ids: sel });
   for (const id of sel) lastScan.delete(id);
   return r;
@@ -287,8 +297,8 @@ h('temp:scan', async (scope) => {
     if (r.error) return r;
     const token = crypto.randomUUID();
     tempSnaps.set(scope, { ...r, token, expires: Date.now() + 10 * 60000 });
-    const { bytes, recent, unreadable, protectedCount, partial } = r;
-    return { token, bytes, recent, unreadable, protectedCount, partial, count: r.files.size };
+    const { bytes, recent, unreadable, protectedCount, checked, partial } = r;
+    return { token, bytes, recent, unreadable, protectedCount, checked, partial, root: r.t.root, count: r.files.size };
   } finally { tempBusy = false; }
 });
 h('temp:details', (scope, token, offset) => {
@@ -399,7 +409,7 @@ h('lo:clean', async (ids) => {
 h('lo:undo', (ts) => leftovers.undo(dataDir(), ts || leftovers.lastBackup(dataDir())));
 h('lo:bin', () => { try { spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
 
-h('disk:big', async (minMB) => { const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100))); lastBig = r.files.map((f) => f.path); return r.files; });
+h('disk:big', async (minMB) => { const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100))); lastBig = r.files.map((f) => f.path); return { files: r.files, total: r.total, info: r.info }; });
 h('disk:reveal', (p) => { if (lastBig.includes(p)) { shell.showItemInFolder(p); return true; } return false; });
 h('disk:trash', async (p) => { if (!lastBig.includes(p)) return false; try { await shell.trashItem(p); } catch (_) { return false; } lastBig = lastBig.filter((x) => x !== p); return true; });
 
@@ -480,11 +490,19 @@ h('open:link', (u) => { if (/^https:\/\/github\.com\/Bplus-Software\//.test(u) |
 h('open:logs', () => shell.openPath(dataDir()));
 
 // ---- common Windows problems: a check reads only; a fix runs when the user presses the button (advanced ones create a restore point first) ----
-let pbStore = null;
 const pbCtx = () => fixes.realCtx({
   startupList: () => startup.list(), startupSuggest: async () => boot.suggest(await startup.list()), startupSet: (id, en) => startup.setEnabled(id, en), sysInfo: () => system.info(),
-  cleanScan: async () => { const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates'] }); pbStore = r.store; return { size: r.items.filter((i) => i.safety === 'safe').reduce((a, i) => a + i.size, 0), ids: r.items.filter((i) => i.safety === 'safe' && !manualTemp.has(i.id)).map((i) => i.id) }; },
-  cleanRun: async () => { const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates', ...manualTemp] }); const ids = r.items.filter((i) => i.safety === 'safe' && !manualTemp.has(i.id)).map((i) => i.id); return cleaner.clean(ids, r.store, { trash: (p) => shell.trashItem(p), log: logLine }); }
+  cleanScan: async () => {
+    const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates', ...manualTemp] });
+    const safe = r.items.filter((i) => i.safety === 'safe');
+    return { size: safe.reduce((a, i) => a + i.size, 0), incomplete: safe.some((i) => ['partial','unavailable'].includes(i.info?.status)) };
+  },
+  cleanRun: async () => {
+    const r = await cleaner.scan(['clean'], () => {}, process.env, { skip: ['duplicates', ...manualTemp] });
+    const ids = r.items.filter((i) => i.safety === 'safe' && canBulkClean(i)).map((i) => i.id);
+    if (!ids.length && r.items.some((i) => i.safety === 'safe' && ['partial','unavailable'].includes(i.info?.status))) return { error: 'twScanUnavailable' };
+    return cleaner.clean(ids, r.store, { trash: (p) => shell.trashItem(p), log: logLine });
+  }
 });
 h('pb:list', () => fixes.list());
 h('pb:check', (id) => fixes.check(String(id), pbCtx()));
@@ -511,7 +529,7 @@ h('reg:scan', async () => {
     const r = await registry.scan();
     if (r.error) return r;
     regSnapshot = { ...r, token: crypto.randomUUID(), expires: Date.now() + 15 * 60000 };
-    return { token: regSnapshot.token, partial: r.partial, items: r.items.map(({ id, name, detail, key, cat, eligible }) => ({ id, name, detail, key, cat, eligible })) };
+    return { token: regSnapshot.token, partial: r.partial, capped: r.capped, categories: r.categories, items: r.items.map(({ id, name, detail, key, cat, eligible }) => ({ id, name, detail, key, cat, eligible })) };
   } finally { regBusy = false; }
 });
 h('reg:clean', async (request) => {
@@ -705,7 +723,7 @@ h('dup:scan', async (o) => {
   }
   const r = await cleaner.scanDuplicates(t, { roots, mode, onProgress: prog });
   lastDupGroups = r.groups.slice(0, 300);
-  return { groups: r.groups.slice(0, 300).map((g, gi) => ({ id: gi, files: g.map((f) => ({ path: f.path, size: f.size, mtime: f.mtime })) })), total: r.groups.length, size: r.size, mode };
+  return { groups: r.groups.slice(0, 300).map((g, gi) => ({ id: gi, files: g.map((f) => ({ path: f.path, size: f.size, mtime: f.mtime })) })), total: r.groups.length, size: r.size, mode, info: r.info };
 });
 h('dup:delete', async (paths) => {
   if (dupDeleting) return { error: 'Duplicate check already running' };
