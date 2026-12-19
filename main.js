@@ -373,7 +373,7 @@ h('opt:undoAll', () => optimize.undoAll(dataDir()));
 h('opt:undoCount', () => optimize.readUndo(dataDir()).length);
 h('opt:action', (name) => (name === 'trim' ? tools.optimizeDrive(prog) : optimize.actions[name] ? optimize.actions[name]() : { ok: false }));
 
-h('startup:list', async () => (await startup.list()).filter((e) => e.name !== BOOT_RUN_NAME));
+h('startup:list', async () => (await startup.list()).filter((e) => !boot.isPopupRunEntry(e)));
 h('startup:set', (id, en) => startup.setEnabled(id, !!en));
 h('apps:list', () => apps.list());
 h('apps:uninstall', (id) => apps.uninstall(id));
