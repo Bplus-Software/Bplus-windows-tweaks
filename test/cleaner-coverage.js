@@ -7,7 +7,10 @@ const gone = scope.profile + '\\Fixture\\Gone.exe', present = scope.profile + '\
 const run = (name, data) => ({group:'run', name, data, kind:'String'});
 const absent = {status:'absent', items:[]}, reread = (items) => ({status:'read', items});
 async function test() {
-  const base = await fs.mkdtemp(P.join(os.tmpdir(),'coverage-'));
+  // Windows Temp is inside AppData, intentionally excluded from duplicate scans.
+  const fixtureRoot = process.platform === 'win32' ? os.homedir() : os.tmpdir();
+  const base = await fs.mkdtemp(P.join(fixtureRoot,'BplusTweaksCoverage-'));
+  assert.equal(cleaner.dupExcluded(base), false, 'test fixture must be outside excluded system/app-data paths');
   const originalPs = win.ps;
   try {
     const E = { LOCALAPPDATA:base, SystemRoot:base, USERPROFILE:base, APPDATA:base, ProgramData:base, TEMP:P.join(base,'Temp') };
