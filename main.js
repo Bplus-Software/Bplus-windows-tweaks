@@ -784,8 +784,8 @@ h('map:scan', async (dir) => {
 });
 h('map:reveal', async (p) => (mapResults.has(p) && (await shell.openPath(p)) === ''));
 
-h('wipe:start', (l) => tools.wipeStart(String(l), (code) => send('wipe:done', code)));
-h('wipe:stop', () => tools.wipeStop());
+h('wipe:start', (l) => tools.wipeStart(String(l), (state) => send('wipe:state', state)));
+h('wipe:stop', (id) => tools.wipeStop(id));
 h('wipe:running', () => tools.wipeRunning());
 
 // ---- duplicates: show groups of identical files, the user picks which copies to move to the Recycle Bin ----

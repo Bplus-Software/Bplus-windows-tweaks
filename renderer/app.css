@@ -147,7 +147,7 @@ body.light #nav .grp{color:#556}
 body.light .pb-it .n>span.ok{color:#17613c}body.light .pb-it .n>span.wr{color:#854000}
 .game-outcome{display:grid;gap:9px}.game-outcome h3{margin:0}.game-step{display:flex;gap:8px 24px;flex-wrap:wrap;justify-content:space-between;border-top:1px solid var(--pn2);padding-top:8px}.game-step bdi{overflow-wrap:anywhere}
 body.light .game-outcome .ok,body.light .service-outcome .ok{color:#17613c}body.light .game-outcome .wr,body.light .service-outcome .wr,body.light #job .wr{color:#854000}
-body.light .ms-gate{color:#854000}body.light .surface-outcome .ok,body.light #job .ok{color:#17613c}
+body.light .ms-gate,body.light .surface-outcome .wr,body.light .wipe-status.wr{color:#854000}body.light .surface-outcome .ok,body.light #job .ok,body.light .wipe-status.ok{color:#17613c}
 .printer-item{display:inline-block;margin-inline-end:8px;overflow-wrap:anywhere;max-width:100%}
 .pb-it .n>span bdi{overflow-wrap:anywhere}
 

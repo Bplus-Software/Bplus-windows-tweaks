@@ -348,18 +348,43 @@ async function networkPage(m) {
 }
 
 // ---------- Wipe free space (section on the Privacy page) ----------
+let unsubscribeWipe;
 function wipeSection(m) {
-  const st = h('span', { class: 'muted' }); let running = false;
-  const b = h('button', { class: 'sec', onclick: async () => {
-    if (running) { await call('wipe:stop'); running = false; b.textContent = T('wipeStart'); st.textContent = ''; return; }
-    if (!(await confirmBox(T('wipeConfirm'), [], T('wipeTitle'), true))) return;
-    if ((await call('wipe:start', 'C')) === true) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); } else st.textContent = T('failed');
+  unsubscribeWipe?.();
+  let current = null, handling = false, hint = '';
+  const st = h('span', { class: 'wipe-status', role: 'status', 'aria-live': 'polite' });
+  function render(next) {
+    if (next && Number.isSafeInteger(next.sequence) && next.sequence >= (current?.sequence ?? -1)) current = next;
+    const phase = current?.phase || 'idle';
+    const result = current?.outcome;
+    const keys = { completed: 'wipeCompleted', cancelled: 'wipeCancelled', interrupted: 'wipeInterrupted', failed: 'wipeFailed', stopFailed: 'wipeStopFailed' };
+    b.disabled = !current || handling || phase === 'starting' || phase === 'stopping';
+    b.textContent = T(phase === 'idle' ? 'wipeStart' : 'wipeStop');
+    st.className = 'wipe-status ' + (['failed','stopFailed','interrupted'].includes(result) || hint ? 'wr' : result === 'completed' ? 'ok' : 'muted');
+    st.textContent = hint || (phase === 'starting' ? T('wipePreparing') : phase === 'stopping' ? T('wipeCancelling') : result && keys[result] ? T(keys[result]) : phase === 'running' ? T('wipeRunning') : '');
+  }
+  const b = h('button', { class: 'sec', disabled: true, onclick: async () => {
+    if (handling || !current || !['idle','running'].includes(current.phase)) return;
+    handling = true; hint = ''; render();
+    try {
+      if (current.phase === 'running') {
+        const x = await call('wipe:stop', current.id);
+        if (!x?.state) hint = T('wipeStatusUnavailable');
+        render(x?.state);
+      } else {
+        if (!(await confirmBox(T('wipeConfirm'), [], T('wipeTitle'), true))) return;
+        const x = await call('wipe:start', 'C');
+        if (!x?.state || x.reason === 'unavailable') hint = T('wipeStatusUnavailable');
+        render(x?.state);
+      }
+    } catch (_) { hint = T('wipeStatusUnavailable'); }
+    finally { handling = false; render(); }
   } }, T('wipeStart'));
-  window.api.on('wipe:done', (code) => { running = false; b.textContent = T('wipeStart'); st.textContent = T(code === 0 || code === null ? 'wipeDone' : 'failed'); });
-  call('wipe:running').then((r) => { if (r === true) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); } });
+  unsubscribeWipe = window.api.on('wipe:state', state => { if (b.isConnected) { hint = ''; render(state); } });
   m.append(h('h1', { style: 'margin-top:26px;font-size:18px' }, T('wipeTitle')), h('p', { class: 'sub' }, T('wipeSub')), h('div', { class: 'row' }, b, st));
+  call('wipe:running').then(state => { if (!state || !Number.isSafeInteger(state.sequence)) hint = T('wipeStatusUnavailable'); render(state); })
+    .catch(() => { hint = T('wipeStatusUnavailable'); render(); });
 }
-
 
 // ---------- Device details ----------
 async function devicePage(m) {
@@ -406,13 +431,17 @@ async function badSectorsPage(m) {
     const drive = cur;
     lock(true); res.replaceChildren(loading());
     try {
-      const r = await runJob(T('badCheck'), () => call('bad:health', drive.letter));
+      let r;
+      await runJob(T('badCheck'), async () => {
+        r = await call('bad:health', drive.letter);
+        return r?.ok && r.status !== 'good' ? { ...r, ok: false } : r;
+      }, x => x?.status === 'warning' ? T('badWarnTitle') : x?.status === 'unknown' ? T('badUnverified') : null);
       if (!r || !r.ok) { res.replaceChildren(h('p', { class: 'bd' }, (r && r.msg) || T('needsAdmin'))); return; }
       const row = (a, b) => h('div', { class: 'factor' }, h('span', { class: 'muted' }, a), h('b', { dir: 'auto', style: 'font-weight:500' }, b == null || b === '' ? T('devNA') : String(b)));
-      res.replaceChildren(h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, h('bdi', {}, drive.letter), ' ', r.model || '', ' ', h('span', { class: r.warn ? 'bd' : 'ok' }, r.warn ? T('badWarnTitle') : T('hGood'))),
-        row(T('hStatus'), r.health + ' / ' + r.op), row(T('hType'), r.media), row(T('hErr'), (r.readErr == null ? T('devNA') : r.readErr) + ' / ' + (r.writeErr == null ? T('devNA') : r.writeErr)),
+      res.replaceChildren(h('div', { class: 'card surface-outcome', style: 'margin-bottom:12px' }, h('h3', {}, h('bdi', {}, drive.letter), ' ', r.model || '', ' ', h('span', { class: r.status === 'warning' ? 'bd' : r.status === 'good' ? 'ok' : 'wr' }, T(r.status === 'warning' ? 'badWarnTitle' : r.status === 'good' ? 'hGood' : 'badUnverified'))),
+        row(T('hStatus'), [r.health, r.op].filter(Boolean).join(' / ')), row(T('hType'), r.media), row(T('hErr'), (r.readErr == null ? T('devNA') : r.readErr) + ' / ' + (r.writeErr == null ? T('devNA') : r.writeErr)),
         row(T('badFS'), r.scan === 'clean' ? T('badFSClean') : r.scan ? r.scan : (r.scanNote || T('devNA'))),
-        r.warn ? h('p', { class: 'bd' }, T('badBackup')) : h('p', { class: 'muted', style: 'font-size:12px' }, T('badNoSMART'))));
+        r.status === 'warning' ? h('p', { class: 'bd' }, T('badBackup')) : h('p', { class: 'muted', style: 'font-size:12px' }, T(r.status === 'good' ? 'badNoSMART' : 'badUnverifiedHelp'))));
     } finally { lock(false); }
   } }, T('badCheck'));
   const surfaceOutcome = (r) => r?.ok !== true || r.error ? { label: T('badScanFailed'), tone: 'wr' } : r.scheduled === true

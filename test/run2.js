@@ -188,6 +188,7 @@ const body = (buf) => ({ ok: true, status: 200, headers: { get: () => String(buf
     w.log.length = 0; w.psJson = async () => null; assert.ok(!(await fixes.fix('pdf', w)).ok); assert.ok(!w.log.some(l => l.startsWith('dism.exe')));
     ok('Print to PDF: missing is incomplete despite DISM exit 0; disabled is enable-only, verified both, pending reboot, and unknown stops'); }
   await require('./game-outcomes')();
+  await require('./wipe-health-status')();
   // 9. icons: Explorer is started even when a file cannot be deleted, and checked
   { const w = fakeWin(base()); let started = 0; w.start = async () => { started++; }; const lad = path.join(root, 'lad'); fs.mkdirSync(path.join(lad, 'Microsoft', 'Windows', 'Explorer'), { recursive: true }); fs.writeFileSync(path.join(lad, 'Microsoft', 'Windows', 'Explorer', 'iconcache_32.db'), 'x'); w.env = { LOCALAPPDATA: lad };
     const r = await fixes.fix('icons', w); assert.ok(r.ok && started === 1 && r.steps.some((x) => x.k === 'explorerBack' && x.ok)); const w2 = fakeWin(base()); w2.env = { LOCALAPPDATA: lad }; w2.run = async () => ({ ok: true, code: 0, out: '' }); let s2 = 0; w2.start = async () => { s2++; }; const r2 = await fixes.fix('icons', w2); assert.ok(!r2.ok && s2 === 2 && r2.steps.some((x) => x.k === 'explorerNot')); ok('icons fix: Explorer checked, retried once, honest when it is not back'); }
