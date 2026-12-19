@@ -32,7 +32,7 @@ for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.js'))) {
     const names = new Set();
     for (const mode of ['full','quick']) for (const media of ['SSD','HDD','Unknown'])
       for (const system of [true,false]) for (const n of [0,1]) for (const a of [0,1])
-        names.add(vm.runInNewContext(args[2], { T: (k) => k, mode, d:{media}, cur:{system}, ids:Array(n), apps:Array(a) }));
+        names.add(vm.runInNewContext(args[2], { T: (k) => k, mode, d:{media}, cur:{system}, drive:{system}, ids:Array(n), apps:Array(a) }));
     assert.ok(names.size);
     for (const key of names) for (const lang of ['en','ar']) assert.ok(tr[lang][key], key + ' in ' + lang);
     if (names.has('cleanSelected')) clean++;

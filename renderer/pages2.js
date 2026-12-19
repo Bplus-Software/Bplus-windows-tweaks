@@ -396,25 +396,35 @@ async function badSectorsPage(m) {
   m.append(h('div', { class: 'banner' }, T('badHonest')));
   const drives = (await call('bad:drives')) || [];
   if (!Array.isArray(drives) || !drives.length) { m.append(h('p', { class: 'muted' }, T('none'))); return; }
-  let cur = drives[0];
-  const sel = h('select', { onchange: (e) => { cur = drives.find((d) => d.letter === e.target.value); res.replaceChildren(); } }, drives.map((d) => h('option', { value: d.letter }, d.letter + ' ' + d.label + '  (' + fmt(d.size) + ')')));
+  let cur = drives[0], locked = false;
+  const sel = h('select', { onchange: (e) => { if (locked) { e.target.value = cur.letter; return; } cur = drives.find((d) => d.letter === e.target.value) || cur; res.replaceChildren(); } }, drives.map((d) => h('option', { value: d.letter }, d.letter + ' ' + d.label + '  (' + fmt(d.size) + ')')));
   const res = h('div', {});
+  const lock = (on) => { locked = on; sel.disabled = check.disabled = surf.disabled = on; };
   const check = h('button', { onclick: async () => {
-    check.disabled = true; res.replaceChildren(loading());
-    const r = await runJob(T('badCheck'), () => call('bad:health', cur.letter)); check.disabled = false;
-    if (!r || !r.ok) { res.replaceChildren(h('p', { class: 'bd' }, (r && r.msg) || T('needsAdmin'))); return; }
-    const row = (a, b) => h('div', { class: 'factor' }, h('span', { class: 'muted' }, a), h('b', { dir: 'auto', style: 'font-weight:500' }, b == null || b === '' ? T('devNA') : String(b)));
-    res.replaceChildren(h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, (r.model || cur.letter) + '  ', h('span', { class: r.warn ? 'bd' : 'ok' }, r.warn ? T('badWarnTitle') : T('hGood'))),
-      row(T('hStatus'), r.health + ' / ' + r.op), row(T('hType'), r.media), row(T('hErr'), (r.readErr == null ? T('devNA') : r.readErr) + ' / ' + (r.writeErr == null ? T('devNA') : r.writeErr)),
-      row(T('badFS'), r.scan === 'clean' ? T('badFSClean') : r.scan ? r.scan : (r.scanNote || T('devNA'))),
-      r.warn ? h('p', { class: 'bd' }, T('badBackup')) : h('p', { class: 'muted', style: 'font-size:12px' }, T('badNoSMART'))));
+    if (locked) return;
+    const drive = cur;
+    lock(true); res.replaceChildren(loading());
+    try {
+      const r = await runJob(T('badCheck'), () => call('bad:health', drive.letter));
+      if (!r || !r.ok) { res.replaceChildren(h('p', { class: 'bd' }, (r && r.msg) || T('needsAdmin'))); return; }
+      const row = (a, b) => h('div', { class: 'factor' }, h('span', { class: 'muted' }, a), h('b', { dir: 'auto', style: 'font-weight:500' }, b == null || b === '' ? T('devNA') : String(b)));
+      res.replaceChildren(h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, h('bdi', {}, drive.letter), ' ', r.model || '', ' ', h('span', { class: r.warn ? 'bd' : 'ok' }, r.warn ? T('badWarnTitle') : T('hGood'))),
+        row(T('hStatus'), r.health + ' / ' + r.op), row(T('hType'), r.media), row(T('hErr'), (r.readErr == null ? T('devNA') : r.readErr) + ' / ' + (r.writeErr == null ? T('devNA') : r.writeErr)),
+        row(T('badFS'), r.scan === 'clean' ? T('badFSClean') : r.scan ? r.scan : (r.scanNote || T('devNA'))),
+        r.warn ? h('p', { class: 'bd' }, T('badBackup')) : h('p', { class: 'muted', style: 'font-size:12px' }, T('badNoSMART'))));
+    } finally { lock(false); }
   } }, T('badCheck'));
   const surf = h('button', { class: 'danger', onclick: async () => {
-    const notes = [T('badSurf1'), T('badSurf2'), cur.system ? T('badSurfSys') : T('badSurfOther'), T('badBackup')];
-    if (!(await confirmBox(T('badSurfTitle') + ' ' + cur.letter + '?', notes, T(cur.system ? 'confirmScheduleDisk' : 'confirmStartDisk')))) return;
-    const r = await runJob(T('badSurfTitle') + ' ' + cur.letter, () => call('bad:surface', cur.letter));
-    if (!r) return;
-    res.replaceChildren(h('div', { class: 'card' }, r.scheduled ? h('p', { class: 'ok' }, T('badScheduled')) : r.ok ? h('p', { class: r.badKB && r.badKB !== '0' ? 'bd' : 'ok' }, T('badDone') + ': ' + (r.badKB != null ? r.badKB + ' KB ' + T('badInBad') : T('devNA'))) : h('p', { class: 'bd' }, r.msg === 'Needs administrator' ? T('needsAdmin') : (r.msg || r.error || 'Failed'))));
+    if (locked) return;
+    const drive = cur;
+    lock(true);
+    try {
+      const notes = [T('badSurf1'), T('badSurf2'), drive.system ? T('badSurfSys') : T('badSurfOther'), T('badBackup')];
+      if (!(await confirmBox(T('badSurfTitle') + ' ' + drive.letter + '?', notes, T(drive.system ? 'confirmScheduleDisk' : 'confirmStartDisk')))) return;
+      const r = await runJob(T('badSurfTitle') + ' ' + drive.letter, () => call('bad:surface', drive.letter));
+      if (!r) return;
+      res.replaceChildren(h('div', { class: 'card surface-outcome' }, h('bdi', {}, drive.letter), r.scheduled ? h('p', { class: 'ok' }, T('badScheduled')) : r.ok ? h('p', { class: r.badKB && r.badKB !== '0' ? 'bd' : 'ok' }, T('badDone') + ': ' + (r.badKB != null ? r.badKB + ' KB ' + T('badInBad') : T('devNA'))) : h('p', { class: 'bd' }, r.msg === 'Needs administrator' ? T('needsAdmin') : (r.msg || r.error || T('failed')))));
+    } finally { lock(false); }
   } }, T('badSurf'));
   m.append(h('div', { class: 'row' }, sel, check), res, h('h3', { style: 'margin-top:22px' }, T('badSurfHead')), h('p', { class: 'muted' }, T('badSurfSub')), h('div', { class: 'row' }, surf));
 }
@@ -478,9 +488,17 @@ async function msAppsPage(m) {
     if (!ids.length && !apps.length) return;
     const notes = [ids.length ? T('msConfirmEdge') : null, apps.length ? T('msConfirmApps') + ': ' + apps.map((a) => a.name).join(', ') : null, T('msNoUninstall')].filter(Boolean);
     if (!(await confirmBox(T('msApply') + '?', notes, T(ids.length && apps.length ? 'confirmMsBoth' : apps.length ? 'confirmMsRemove' : 'confirmMsSettings')))) return;
-    goBtn.disabled = true; let bad = 0;
+    goBtn.disabled = true; let bad = 0; msg.className = 'muted'; msg.textContent = '';
     if (ids.length) { const x = await runJob(T('msEdgeTitle'), () => call('ms:edge', ids)); bad += Array.isArray(x) && x.length === ids.length ? x.filter(y => !y.ok).length : ids.length; }
-    if (apps.length) { const x = await runJob(T('msAppsTitle'), () => call('ms:remove', apps.map((a) => a.id))); bad += Array.isArray(x) && x.length === apps.length ? x.filter(y => !y.ok).length : apps.length; }
+    if (apps.length) {
+      const x = await runJob(T('msAppsTitle'), () => call('ms:remove', apps.map(a => a.id)));
+      if (x?.error === 'msRpRequired') {
+        msg.className = 'wr ms-gate';
+        msg.textContent = T('msRpRequired') + (ids.length ? ' ' + T(bad ? 'msEdgeSomeFailed' : 'msEdgeAlreadyApplied') : '');
+        msg.setAttribute('role', 'status'); goBtn.disabled = false; return;
+      }
+      bad += Array.isArray(x) && x.length === apps.length ? x.filter(y => !y.ok).length : apps.length;
+    }
     msg.textContent = bad ? bad + ' ' + T('msFailed') : T('msDone');
     state.dash = null; setTimeout(() => go('msapps'), 1800);
   } }, T('msApply'));

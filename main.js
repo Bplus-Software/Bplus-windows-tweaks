@@ -375,7 +375,13 @@ h('bad:health', (l) => tools.badHealth(l));
 h('bad:surface', (l) => tools.chkdskSurface(l, prog));
 h('ms:list', () => msapps.list());
 h('ms:edge', (ids) => msapps.applyEdge(ids, dataDir()));
-h('ms:remove', async (names) => { await system.createRestorePoint(); return msapps.removeApps(names); });
+h('ms:remove', async (names) => {
+  const chosen = [...new Set(Array.isArray(names) ? names.filter(n => msapps.APPS.some(([id]) => id === n)) : [])];
+  if (!chosen.length) return [];
+  const point = await system.createCleanupRestorePoint('appRemoval').catch(() => null);
+  if (point?.ok !== true) return { ok: false, error: 'msRpRequired' };
+  return msapps.removeApps(chosen);
+});
 h('ms:store', (family) => { if (/^[A-Za-z0-9._-]+_[a-z0-9]+$/.test(family || '')) { shell.openExternal('ms-windows-store://pdp/?PFN=' + family); return true; } return false; });
 h('ram:free', () => tools.freeRam());
 h('opt:list', () => optimize.list());
