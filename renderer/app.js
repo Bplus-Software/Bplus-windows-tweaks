@@ -106,12 +106,13 @@ function go(p) { state.page = p; renderNav(); renderPage(); }
 function renderPage() {
   const m = $('#main'); m.replaceChildren();
   if (!state.boot.isWin) m.append(h('div', { class: 'banner' }, T('notWindows')));
-  ({ dashboard, clean: tempReviewEntry, optimize, startup: startupReviewEntry, apps, disk, privacy, restore, settings, registry: registryReview, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: diskHealthReview, network: networkPage, diskmap: spaceReview, device: devicePage, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, forcedel: forcedelPage, problems: problemsPage }[state.page])(m);
+  ({ dashboard, clean: tempReviewEntry, optimize, startup: startupReviewEntry, apps: roadmapApps, disk, privacy, restore, settings, registry: registryReview, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: diskHealthReview, network: networkPage, diskmap: spaceReview, device: roadmapDevice, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, forcedel: forcedelPage, problems: roadmapProblems }[state.page])(m);
 }
 
 // ---------- Dashboard ----------
 async function dashboard(m) {
   m.append(h('h1', {}, T('dashboard')));
+  rmProcessPanel(m);
   const box = h('div', {}); m.append(box);
   const row = h('div', { class: 'row' }, h('button', { id: 'anBtn', onclick: runScore }, T('analyze')));
   async function runScore() {
@@ -138,20 +139,25 @@ async function dashboard(m) {
     h('div', { class: 'tophead' }, h('div', {}, h('h3', {}, T('cpuTemp')), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempLive' }, '')),
       h('div', { class: 'tval' }, h('div', { class: 'big sm', id: 'tempVal', style: 'font-size:22px' }, T('tempReading')), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempNote' }, T('tempWait')))),
     h('div', { id: 'tempChart', class: 'tchart' }), h('div', { class: 'tstats', id: 'tempStats' }));
+  const knownQuantity = (total, amount) => Number.isFinite(total) && total > 0 && Number.isFinite(amount) && amount >= 0 && amount <= total;
   const ph = () => h('span', { class: 'skel' }, '\u00A0\u00A0\u00A0\u00A0\u00A0');
   function draw() {
     const r = state.dash, sy = r ? r.sys : state.sysPart;
-    const col = r ? (r.score >= 85 ? 'ok' : r.score >= 60 ? 'wr' : 'bd') : '';
-    const du = sy && sy.disk.total ? (1 - sy.disk.free / sy.disk.total) : 0, mu = sy ? sy.mem.used / sy.mem.total : 0;
+    const hasScore = Number.isFinite(r?.score);
+    const col = hasScore ? (r.score >= 85 ? 'ok' : r.score >= 60 ? 'wr' : 'bd') : '';
+    const diskKnown = knownQuantity(sy?.disk?.total, sy?.disk?.free), memKnown = knownQuantity(sy?.mem?.total, sy?.mem?.used);
+    const du = diskKnown ? (1 - sy.disk.free / sy.disk.total) : null, mu = memKnown ? sy.mem.used / sy.mem.total : null;
     const safe = r ? r.items.filter((i) => i.safety === 'safe').reduce((a, i) => a + i.size, 0) : 0, rev = r ? r.items.filter((i) => i.safety === 'review').reduce((a, i) => a + i.size, 0) : 0;
-    const bar = (v) => h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(v * 100) + '%' }));
+    const bar = (v) => v == null ? null : h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(v * 100) + '%' }));
     const kv = (k, v, id, extra) => h('div', { class: 'kv' }, h('span', { class: 'muted' }, k), h('b', Object.assign({}, id ? { id } : {}, extra || {}), v));
     const wait = h('div', { class: 'muted', style: 'font-size:13px' }, h('span', { class: 'spin' }), ' ' + T('analyzing'));
+    const scoreMissing = () => h('div', { class: 'muted', role: 'status' }, T('dashScoreIncomplete'));
+    const noReading = () => h('span', { role: 'status' }, T('tempNA'));
     const dm = h('div', { class: 'dgrid' },
-      h('div', { class: 'card hc' }, h('h3', {}, T('healthScore')), r ? gauge(r.score, col) : wait, r ? h('div', { class: 'muted c', style: 'font-size:12px' }, T('outOf100')) : null),
-      h('div', { class: 'card' }, h('h3', {}, T('diskC')), sy ? h('div', { class: 'muted' }, fmt(sy.disk.total - sy.disk.free) + ' ' + T('of') + ' ' + fmt(sy.disk.total)) : ph(), bar(du),
-        h('div', { class: 'kvs' }, kv(T('freeSp'), sy ? fmt(sy.disk.free) : ph()), kv(T('dType'), '...', 'dvType'), kv(T('dHealth'), '...', 'dvHealth'), kv(T('dRW'), '...', 'dvRW', { style: 'direction:ltr' }))),
-      h('div', { class: 'card' }, h('h3', {}, T('memory')), sy ? h('div', { class: 'muted' }, fmt(sy.mem.used) + ' ' + T('of') + ' ' + fmt(sy.mem.total)) : ph(), bar(mu),
+      h('div', { class: 'card hc' }, h('h3', {}, T('healthScore')), hasScore ? gauge(r.score, col) : r ? scoreMissing() : wait, hasScore ? h('div', { class: 'muted c', style: 'font-size:12px' }, T('outOf100')) : null),
+      h('div', { class: 'card', id: 'dashDisk' }, h('h3', {}, T('diskC')), diskKnown ? h('div', { class: 'muted' }, fmt(sy.disk.total - sy.disk.free) + ' ' + T('of') + ' ' + fmt(sy.disk.total)) : sy ? h('div', { class: 'muted' }, noReading()) : ph(), bar(du),
+        h('div', { class: 'kvs' }, kv(T('freeSp'), diskKnown ? fmt(sy.disk.free) : sy ? noReading() : ph(), 'dashDiskFree'), kv(T('dType'), '...', 'dvType'), kv(T('dHealth'), '...', 'dvHealth'), kv(T('dRW'), '...', 'dvRW', { style: 'direction:ltr' }))),
+      h('div', { class: 'card' }, h('h3', {}, T('memory')), memKnown ? h('div', { class: 'muted' }, fmt(sy.mem.used) + ' ' + T('of') + ' ' + fmt(sy.mem.total)) : sy ? h('div', { class: 'muted' }, noReading()) : ph(), bar(mu),
         h('div', { class: 'kvs' },
           h('div', { class: 'kv ramRow' }, h('button', { class: 'sec', id: 'ramBtn', onclick: freeRam }, T('freeRam')),
             h('span', { class: 'muted', style: 'font-size:12px;white-space:nowrap' }, T('ramEvery')), h('select', { onchange: async (e) => { state.boot.settings = await call('settings:set', { ramAuto: +e.target.value }); } }, [0, 5, 10, 30, 60].map((v) => h('option', { value: v, selected: (state.boot.settings.ramAuto || 0) === v }, v ? v + ' ' + T('minShort') : T('toggleOff'))))),
@@ -160,7 +166,7 @@ async function dashboard(m) {
       h('div', { class: 'card' }, h('h3', {}, T('startupApps')), r ? h('div', { class: 'big sm' }, r.startupEnabled) : h('div', { class: 'big sm' }, ph()), h('div', { class: 'muted', style: 'font-size:12px' }, T('enabled'))),
       tempCard,
       h('div', { class: 'card span2' }, h('h3', {}, T('whyScore')),
-        r ? (r.factors.length ? r.factors.map((f) => h('div', { class: 'factor' }, h('span', {}, T('f_' + f.key) + ' (' + f.detail + ')'), h('b', { class: 'bd' }, '-' + f.points))) : h('div', { class: 'ok' }, T('nothingWrong'))) : wait.cloneNode(true),
+        hasScore ? (r.factors.length ? r.factors.map((f) => h('div', { class: 'factor' }, h('span', {}, T('f_' + f.key) + ' (' + f.detail + ')'), h('b', { class: 'bd' }, '-' + f.points))) : h('div', { class: 'ok' }, T('nothingWrong'))) : r ? scoreMissing() : wait.cloneNode(true),
         h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'sec', onclick: () => go('optimize') }, T('goOptimize')))),
       h('div', { class: 'card' }, h('h3', {}, T('scanSummary')),
         h('div', { class: 'factor' }, h('span', { class: 'ok' }, '\u25cf ' + T('safeRemove')), h('b', {}, r ? fmt(safe) : ph())),
@@ -191,11 +197,11 @@ async function dashboard(m) {
     const junk = state.dash.items.filter((i) => i.safety === 'safe').reduce((s, i) => s + i.size, 0);
     if (junk > 500 * 1048576) R.push(['rJunk', fmt(junk), 'clean', 'goClean']);
     if (state.dash.startupEnabled > 8) R.push(['rStartup', state.dash.startupEnabled, 'startup', 'rGoStartup']);
-    const mem = state.dash.sys.mem; if (mem.used / mem.total > 0.8) R.push(['rRam', Math.round(100 * mem.used / mem.total) + '%', 'dashboard', 'freeRam']);
-    const dk = state.dash.sys.disk; if (dk.total && dk.free / dk.total < 0.15) R.push(['rDisk', fmt(dk.free), 'diskmap', 'rGoDisk']);
+    const mem = state.dash.sys.mem; if (knownQuantity(mem?.total, mem?.used) && mem.used / mem.total > 0.8) R.push(['rRam', Math.round(100 * mem.used / mem.total) + '%', 'dashboard', 'freeRam']);
+    const dk = state.dash.sys.disk; if (knownQuantity(dk?.total, dk?.free) && dk.free / dk.total < 0.15) R.push(['rDisk', fmt(dk.free), 'diskmap', 'rGoDisk']);
     if (state.driveHealth && !/healthy/i.test(state.driveHealth)) R.push(['rHealth', state.driveHealth, 'badsectors', 'rGoHealth']);
     if (state.swCount > 0) R.push(['rUpd', state.swCount, 'swupdate', 'rGoUpd']);
-    el.replaceChildren(...(R.length ? R.slice(0, 4).map(([k, v, pg, bt]) => h('div', { class: 'rec' }, h('span', {}, T(k).replace('{v}', v)), h('button', { class: 'sec', style: 'padding:5px 14px;font-size:12px;flex:none', onclick: () => (pg === 'dashboard' ? freeRam() : go(pg)) }, T(bt)))) : [h('div', { class: 'ok' }, T('rNone'))]));
+    el.replaceChildren(...(R.length ? R.slice(0, 4).map(([k, v, pg, bt]) => h('div', { class: 'rec' }, h('span', {}, T(k).replace('{v}', v)), h('button', { class: 'sec', style: 'padding:5px 14px;font-size:12px;flex:none', onclick: () => (pg === 'dashboard' ? freeRam() : go(pg)) }, T(bt)))) : [h('div', { class: Number.isFinite(state.dash.score) ? 'ok' : 'muted' }, T(Number.isFinite(state.dash.score) ? 'rNone' : 'dashScoreIncomplete'))]));
   }
   if (state.swCount === undefined) call('sw:list').then((x) => { state.swCount = x && x.items ? x.items.length : 0; drawRecs(); }).catch(() => {});
   setTimeout(() => showDrive().then(() => { drawRecs(); }), 300);
@@ -492,7 +498,7 @@ async function apps(m) {
         edge ? h('p', { class: 'muted edgeInstallNote' }, T('appsEdgeUnavailable')) : null),
         h('span', { class: 'sz', title: size ? T('appsSizeEstimate') : '' }, size, edge && size ? h('small', { class: 'muted' }, T('appsEstimated')) : null),
         edge ? null : wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
-          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T(started?.reason === 'unverifiedEdge' ? 'appsEdgeUnavailable' : 'failed')); return; } state.dash = null; pendingUninstalls.set(appKey(a), { name: a.name, expires: Date.now() + 10 * 60000 }); draw(); pollUninstalls(); } } }, T('uninstall')));
+          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T(started?.error === 'rmQueueBusy' ? 'rmQueueBusy' : started?.reason === 'unverifiedEdge' ? 'appsEdgeUnavailable' : 'failed')); return; } state.dash = null; pendingUninstalls.set(appKey(a), { name: a.name, expires: Date.now() + 10 * 60000 }); draw(); pollUninstalls(); } } }, T('uninstall')));
     }));
     if (!f.length && !readFailed) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
     if (readFailed) out.prepend(h('p', { class: 'wr', role: 'status' }, T('appsReadFailed')));

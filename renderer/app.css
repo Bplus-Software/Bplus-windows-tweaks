@@ -190,3 +190,13 @@ body.light #main [role=status].bd{color:#a62828}
 .measured-task progress,.update-state + progress{appearance:none;border:0;border-radius:5px;overflow:hidden}
 .measured-task progress::-webkit-progress-bar,.update-state + progress::-webkit-progress-bar{background:var(--pn2)}
 .measured-task progress::-webkit-progress-value,.update-state + progress::-webkit-progress-value{background:var(--ac)}
+
+/* Six review tools use the existing theme, RTL layout and destinations. */
+.rm-tab-row{margin:0 0 12px;flex-wrap:wrap}
+.rm-heading{font-size:17px;margin:0 0 4px}.rm-process{margin-top:14px}.rm-process p{margin:0}.rm-process .tw-stack{margin-top:2px}.rm-process .tw-stack:empty{display:none}.rm-small{font-size:11px}
+.rm-table-wrap{overflow:auto;border-radius:9px;border:1px solid var(--pn2);background:var(--pn);max-width:100%}.rm-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}.rm-table th,.rm-table td{padding:9px 13px;text-align:start;border-bottom:1px solid var(--pn2);vertical-align:top;overflow-wrap:anywhere}.rm-table thead th{color:var(--tx);background:var(--pn2);font-size:12px}.rm-table tbody th{font-weight:600}.rm-table tbody tr:last-child>*{border-bottom:0}.rm-table td bdi{white-space:nowrap}.rm-table thead th:not(:first-child),.rm-table td{text-align:center}
+.rm-field{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}.rm-field select{max-width:100%;min-width:0}.rm-event-detail{white-space:pre-wrap;max-width:min(100%,60em);word-break:normal;overflow-wrap:anywhere;color:var(--tx)}.tw-info:has(.rm-event-detail){min-width:0}.rm-space-advanced:not([open])>div{display:none}.rm-space-advanced>div{margin-top:10px}.rm-queue-choices{max-height:min(40vh,340px);overflow:auto}.rm-queue-choices label,.rm-queue-choices input{cursor:pointer}.rm-queue-choices input:disabled{cursor:default}input[type=search]{background:var(--pn);color:var(--tx);border:1px solid var(--pn2);border-radius:8px;padding:8px 10px;font:inherit}progress{accent-color:var(--ac);max-width:100%}
+.rm-tab-row:empty{display:none}
+.rm-battery-progress{display:block;width:100%;height:9px;appearance:none;border:0;border-radius:5px;overflow:hidden}
+.rm-battery-progress::-webkit-progress-bar{background:var(--pn2)}
+.rm-battery-progress::-webkit-progress-value{background:var(--ac)}

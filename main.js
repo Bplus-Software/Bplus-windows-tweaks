@@ -29,6 +29,8 @@ const devinfo = require('./lib/devinfo');
 const msapps = require('./lib/msapps');
 const leftovers = require('./lib/leftovers');
 const fixes = require('./lib/fixes');
+const roadmap = require('./lib/roadmap');
+const appQueue = require('./lib/app-queue');
 
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
@@ -403,7 +405,47 @@ h('opt:action', (name) => (name === 'trim' ? tools.optimizeDrive(prog) : optimiz
 h('startup:list', async () => (await startup.list()).filter((e) => !boot.isPopupRunEntry(e)));
 h('startup:set', (id, en) => startup.setEnabled(id, !!en));
 h('apps:list', () => apps.list());
-h('apps:uninstall', (id) => apps.uninstall(id));
+// Separate, explicitly staged queue. Never shell-interpret a registry command here.
+const queueLang = () => tl() === TL.ar;
+async function queueExecutable(id, original) {
+  if (!win.isWin) return null;
+  const entry = apps.queueEntry(id);
+  const cmd = appQueue.visibleCommand(entry?.cmd);
+  if (!cmd) return null;
+  if (path.win32.basename(cmd.exe).toLowerCase()==='msiexec.exe' && String(entry?.regPath||'').split('\\').at(-1).toLowerCase()!==cmd.args[1].toLowerCase()) return null;
+  try {
+    const st = await fs.promises.lstat(cmd.exe, { bigint:true });
+    const real = await fs.promises.realpath(cmd.exe);
+    if (!st.isFile() || st.isSymbolicLink() || path.win32.normalize(real).toLowerCase() !== cmd.exe.toLowerCase()) return null;
+    const idOf = `${st.dev}:${st.ino}:${st.size}:${st.birthtimeNs}:${st.mtimeNs}:${st.ctimeNs}`;
+    if (original && (original.command !== entry.cmd || original.file !== idOf)) return null;
+    return {...cmd, command:entry.cmd, file:idOf, entry};
+  } catch (_) { return null; }
+}
+const queue = appQueue.createQueue({
+  inventory:() => apps.list(), prepare:queueExecutable,
+  confirm:async (item,cmd) => {
+    const ar = queueLang();
+    const v = await dialog.showMessageBox(mainWin, { type:'warning', noLink:true, defaultId:1, cancelId:1,
+      buttons: ar ? ['فتح أداة الإزالة','إلغاء'] : ['Open uninstaller','Cancel'],
+      title: ar ? 'تأكيد فتح أداة الإزالة' : 'Confirm opening the uninstaller',
+      message: item.name, detail:[item.publisher,item.version,cmd.exe, ar ? 'ستُفتح أداة الإزالة الأصلية لهذا البرنامج فقط. لن يبدأ البرنامج التالي تلقائيًا.' : 'Only this program’s original uninstaller will open. The next program will not start automatically.'].filter(Boolean).join('\n') });
+    return v.response === 0;
+  },
+  launch:(cmd,_id,closed) => new Promise(resolve => {
+    const child = spawn(cmd.exe, cmd.args, {shell:false, windowsHide:false, stdio:'ignore'});
+    child.once('spawn',()=>{ apps.recordQueueRemoval(cmd.entry);resolve(true); });
+    child.once('error',()=>{ closed(-1);resolve(false); });
+    child.once('close',code=>closed(code));
+  }),
+});
+h('apps:uninstall', (id) => queue.locked() ? { error:'rmQueueBusy' } : apps.uninstall(id));
+h('road:queue:read', () => queue.read());
+h('road:queue:start', (ids) => queue.start(ids));
+h('road:queue:advance', (id) => queue.advance(id));
+h('road:queue:verify', (id) => queue.verify(id));
+h('road:queue:stop', () => queue.stop());
+h('road:queue:clear', () => queue.clear());
 // ---- leftovers of a removed program: each review owns its exact scanned items ----
 const loScans = new Map();
 let loCleaning = false;
@@ -782,7 +824,7 @@ h('map:pick', async () => {
   mapChoices.add(picked); return picked;
 });
 h('map:scan', async (dir) => {
-  if (mapBusy) return { error: 'twBusy' };
+  if (mapBusy || compareBusy) return { error: 'twBusy' };
   if (!mapChoices.has(dir) && !mapResults.has(dir)) return { error: 'twMapReadFailed' };
   mapBusy = true;
   try {
@@ -792,6 +834,96 @@ h('map:scan', async (dir) => {
   } finally { mapBusy = false; }
 });
 h('map:reveal', async (p) => (mapResults.has(p) && (await shell.openPath(p)) === ''));
+
+// Roadmap: telemetry remains local; no timers here. One process sample at a time
+// and only while a visible main window requests it.
+h('road:reliability', days => roadmap.reliability(days));
+h('road:boot', () => roadmap.bootHistory());
+let roadProcess = null;
+h('road:processes', async () => {
+  if (!mainWin || !mainWin.isVisible() || mainWin.isMinimized()) return {error:'rmUnavailable'};
+  if (!roadProcess) roadProcess = roadmap.processes().finally(() => { roadProcess = null; });
+  return roadProcess;
+});
+h('road:battery', () => roadmap.battery());
+function openWinTool(exe,args) {
+  if (!win.isWin) return false;
+  const root = process.env.SystemRoot;
+  if (!root || !/^[A-Z]:\\/i.test(root)) return false;
+  return new Promise(resolve => {
+    const p = spawn(path.win32.join(root,'System32',exe),args,{detached:true,stdio:'ignore',shell:false});
+    p.once('error',()=>resolve(false));p.once('spawn',()=>{p.unref();resolve(true);});
+  });
+}
+h('road:openTool', (tool) => {
+  if (tool==='reliability') return openWinTool('perfmon.exe',['/rel']);
+  if (tool==='task') return openWinTool('Taskmgr.exe',[]);
+  if (tool==='disk') return openWinTool('resmon.exe',[]);
+  return false;
+});
+let oldBatteryFolder = null, batteryReportBusy = false;
+h('road:batteryReport', async () => {
+  if (!win.isWin || batteryReportBusy) return false;
+  batteryReportBusy = true; let keep = false, folder;
+  try {
+    const read = await roadmap.battery(); if (read?.present !== true) return false;
+    folder = await fs.promises.mkdtemp(path.join(app.getPath('temp'),'bplus-battery-'));
+    const file = path.join(folder,'Battery-report.html');
+    const root=process.env.SystemRoot;
+    if(!root||!path.win32.isAbsolute(root))return false;
+    const r = await win.run(path.win32.join(root,'System32','powercfg.exe'),['/batteryreport','/output',file],{timeout:18000});
+    if (!r.ok) return false;
+    const stat = await fs.promises.lstat(file);
+    if (!stat.isFile() || stat.size < 100) return false;
+    if (await shell.openPath(file) !== '') return false;
+    keep = true;
+    if (oldBatteryFolder) await fs.promises.rm(oldBatteryFolder,{recursive:true,force:true}).catch(()=>{});
+    oldBatteryFolder = folder;
+    return true;
+  } finally {
+    if (!keep && folder) await fs.promises.rm(folder,{recursive:true,force:true}).catch(()=>{});
+    batteryReportBusy = false;
+  }
+});
+let compareBusy=false;
+function fromCompare(a,b,ext=null) {
+  const result=roadmap.readSnapshots(dataDir());
+  if (result.error) return result;
+  return roadmap.compare(result.items.find(x=>x.id===a),result.items.find(x=>x.id===b),ext);
+}
+h('road:space:list', root => {
+  if (!mapChoices.has(root) && !mapResults.has(root)) return {error:'rmUnavailable'};
+  const r=roadmap.readSnapshots(dataDir());
+  if (r.error) return r;
+  return {items:r.items.filter(x=>roadmap.keyOf(x.root)===roadmap.keyOf(root)).map(roadmap.summary).sort((a,b)=>b.at-a.at)};
+});
+h('road:space:save', async root => {
+  if (compareBusy || mapBusy || (!mapChoices.has(root) && !mapResults.has(root))) return {error:'rmUnavailable'};
+  compareBusy=true;
+  try {
+    const r=roadmap.readSnapshots(dataDir()); if(r.error)return r;
+    if(r.items.length>=15)return {error:'rmStorageLimit'};
+    const snap=await roadmap.scanSpaceRecord(root);if (snap.error)return snap;
+    if(!roadmap.writeSnapshots(dataDir(),[snap,...r.items]))return {error:'rmStorageLimit'};
+    return {item:roadmap.summary(snap)};
+  } finally {compareBusy=false;}
+});
+h('road:space:drop', async id => {
+  if (compareBusy) return {error:'rmUnavailable'};
+  const r=roadmap.readSnapshots(dataDir());
+  if(r.error||!r.items.some(x=>x.id===id))return {error:'rmUnavailable'};
+  return roadmap.writeSnapshots(dataDir(),r.items.filter(x=>x.id!==id))?{ok:true}:{error:'rmUnavailable'};
+});
+h('road:space:compare', (a,b,ext) => fromCompare(a,b,ext));
+h('road:space:export', async (a,b,ext) => {
+  const report=fromCompare(a,b,ext);if(report.error)return report;
+  const title=tl()===TL.ar?'حفظ تقرير مقارنة المساحة':'Save the space comparison';
+  const p=await dialog.showSaveDialog(mainWin,{title,defaultPath:'Bplus-space-comparison.json',filters:[{name:'JSON',extensions:['json']}]});
+  if(p.canceled||!p.filePath)return {canceled:true};
+  try { await fs.promises.writeFile(p.filePath,JSON.stringify({version:1,unit:'logical bytes',...report,extension:ext},null,2),{flag:'wx'}); return {ok:true}; }
+  catch (_) { return {error:'rmExportFailed'}; }
+});
+
 
 h('wipe:start', (l) => tools.wipeStart(String(l), (state) => send('wipe:state', state)));
 h('wipe:stop', (id) => tools.wipeStop(id));

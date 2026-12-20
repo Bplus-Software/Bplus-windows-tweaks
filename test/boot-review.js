@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const boot = require('../lib/boot');
 const dir = path.join(__dirname, '../renderer');
-const tr = vm.runInNewContext(fs.readFileSync(path.join(dir, 'i18n.js'), 'utf8') + '\nwindow.I18N', { window: {} });
+const tr = vm.runInNewContext(fs.readFileSync(path.join(dir, 'i18n.js'), 'utf8') + '\n' + fs.readFileSync(path.join(dir, 'roadmap-i18n.js'), 'utf8') + '\nwindow.I18N', { window: {} });
 const card = require('../lib/boot-card');
 const work = { bounds: { x: -1280, y: -20, width: 1280, height: 800 }, workArea: { x: -1280, y: -20, width: 1280, height: 752 } };
 assert.deepEqual(card.position(work, false), { width: 440, height: 352, x: -452, y: 368 });
@@ -60,7 +60,7 @@ for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.js'))) {
     calls++;
   }
 }
-assert.equal(calls, 33); assert.equal(clean, 2);
+assert.equal(calls, 34); assert.equal(clean, 2);
 (async () => {
   const ts = '2026-12-16T12:42:00.000Z', bootId = String(Date.parse(ts));
   assert.deepEqual(boot.parseBoot({ LastBoot: ts, EventBoot: ts, BootMs: 27460 }), { bootId, secs: 27 });
