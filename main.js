@@ -24,6 +24,7 @@ const fdargs = require('./lib/fdargs');
 const vscan = require('./lib/vscan');
 const crypto = require('crypto');
 const boot = require('./lib/boot');
+const bootCard = require('./lib/boot-card');
 const devinfo = require('./lib/devinfo');
 const msapps = require('./lib/msapps');
 const leftovers = require('./lib/leftovers');
@@ -175,15 +176,20 @@ function recordBootTrace(phase) {
 }
 function readBootTrace() { try { return JSON.parse(fs.readFileSync(bootTraceFile(), 'utf8')); } catch (_) { return null; } }
 
-function showBootCard({ secs = null, preview = false, onShown = () => {} } = {}) {
+function showBootCard({ secs = null, mainSecs = null, postSecs = null, device = {}, preview = false, onShown = () => {} } = {}) {
   if (popWin && !popWin.isDestroyed()) return true;
   const s = readSettings();
-  const lang = s.lang === 'ar' || (s.lang !== 'en' && /^ar/i.test(app.getLocale())) ? 'ar' : 'en';
-  const wa = require('electron').screen.getPrimaryDisplay().workArea;
-  const width = Math.min(360, wa.width), height = Math.min(220, wa.height);
-  const w = popWin = new BrowserWindow({ width, height, x: wa.x + Math.min(10, wa.width - width), y: wa.y + Math.max(0, wa.height - height - 10), frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: true, hasShadow: false, show: false,
+  // Placement tracks the Windows display language, not an app language override
+  // or date/number formatting locale. Use Electron's language preferences only
+  // when Windows did not return a UI language.
+  const windowsLang = device.windowsLang || app.getPreferredSystemLanguages()[0] || app.getLocale();
+  const lang = bootCard.cardLang(s.lang, windowsLang);
+  const anchor = bootCard.position(require('electron').screen.getPrimaryDisplay(), bootCard.isArabic(windowsLang));
+  const w = popWin = new BrowserWindow({ ...anchor, frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: true, hasShadow: false, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
-  const qs = new URLSearchParams({ secs: secs == null ? '' : String(secs), preview: preview ? '1' : '0', lang });
+  w.webContents.on('will-navigate', (e) => e.preventDefault());
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const qs = new URLSearchParams({ secs: secs ?? '', mainSecs: mainSecs ?? '', postSecs: postSecs ?? '', cpuMHz: device.cpuMHz ?? '', ramBytes: device.ramBytes ?? '', preview: preview ? '1' : '0', lang, theme: s.theme === 'light' ? 'light' : 'dark' });
   let loaded = false, visible = false;
   const startWhenReady = () => {
     if (!loaded || !visible || w.isDestroyed()) return;
@@ -201,7 +207,8 @@ async function runBootPopup() {
   const enabled = () => win.isWin && readSettings().bootPopup;
   if (!enabled()) { app.quit(); return; }
   recordBootTrace('started');
-  const info = await boot.waitForBoot({ isEnabled: enabled, lastShown: lastShownBoot() });
+  const deviceReading = bootCard.readDevice().catch(() => ({}));
+  const info = await boot.waitForBoot({ read: () => boot.bootInfo(4000, true), isEnabled: enabled, lastShown: lastShownBoot() });
   if (!info || !enabled()) { if (enabled() && !info) recordBootTrace('alreadyShown'); app.quit(); return; }
   // Claim this sign-in across overlapping helper launches. Ignore an abandoned lock
   // after three minutes; don't record the card as seen until the window shows.
@@ -213,7 +220,9 @@ async function runBootPopup() {
   try { fs.writeFileSync(lock, '', { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') { app.quit(); return; } throw e; }
   app.once('will-quit', () => { try { fs.unlinkSync(lock); } catch (_) {} });
   if (info.identity && lastShownBoot()?.identity === info.identity) { recordBootTrace('alreadyShown'); app.quit(); return; }
-  showBootCard({ secs: info.secs, onShown: () => {
+  const device = await deviceReading;
+  if (!enabled()) { app.quit(); return; }
+  showBootCard({ ...info, device, onShown: () => {
     recordBootTrace(info.secs == null ? 'shownNoReading' : 'shownWithReading');
     if (info.identity || info.bootId) fs.writeFileSync(shownBoot(), JSON.stringify({ bootId: info.bootId, identity: info.identity }));
   } });
@@ -342,7 +351,7 @@ h('boot:set', async (on) => {
   if (result.ok) writeSettings({ ...readSettings(), bootPopup: !!on });
   return { ...result, trace: readBootTrace() };
 });
-h('boot:preview', () => POPUP ? false : showBootCard({ secs: 27, preview: true }));
+h('boot:preview', async () => POPUP ? false : showBootCard({ secs: 27, mainSecs: 18, postSecs: 9, device: { windowsLang: (await bootCard.readDevice().catch(() => ({}))).windowsLang, cpuMHz: 3200, ramBytes: 17179869184 }, preview: true }));
 ipcMain.handle('boot:open', (e) => {
   if (!popWin || popWin.isDestroyed() || popWin.webContents !== e.sender) return false;
   if (!POPUP) { showMain(); send('nav', 'startup'); return true; }
