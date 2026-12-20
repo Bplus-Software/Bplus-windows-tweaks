@@ -63,7 +63,13 @@ try {
   Write-Host 'PASS actual published 0.3.17 to CI 0.3.18 upgrade, synthetic settings preserved, post-upgrade cold launch.'
   Native $nsis @('/V2',('/DOUTFILE='+$fixture),'qa/queue-fixture.nsi')
   $env:TWEAKS_QA_FIXTURE=$fixture
-  Native (Join-Path $repo 'node_modules\electron\dist\electron.exe') @('qa/windows-queue.cjs')
+  $stdout=Join-Path $root 'queue-out.txt'
+  $stderr=Join-Path $root 'queue-err.txt'
+  $runner=Start-Process -FilePath (Join-Path $repo 'node_modules\electron\dist\electron.exe') -ArgumentList 'qa/windows-queue.cjs' -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+  $queueLog=Get-Content -LiteralPath $stdout -Raw
+  Write-Output $queueLog
+  Get-Content -LiteralPath $stderr
+  if($runner.ExitCode -ne 0 -or $queueLog -notmatch 'PASS Windows queue confirmation IPC:'){throw 'Synthetic queue native smoke did not pass'}
   Write-Host 'NOT TESTED: exact private installer unless hash matched, end-user Windows 11 dialog/UAC, battery hardware, live update discovery or manual update UI.'
 } finally {
   StopTestApp
