@@ -8,9 +8,11 @@ const path = require('node:path');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tweaks-boot-ui-'));
 const mode = process.env.BOOT_CASE || 'preview';
 const marker = path.join(tmp, 'boot-popup-shown'), trace = path.join(tmp, 'boot-popup-status.json');
+const fresh = ['fresh','fresh-en','fresh-mixed'].includes(mode);
+const windowsLang = ['fresh','fresh-mixed'].includes(mode) ? 'ar-EG' : 'en-US';
 const winBoot = String(Date.now() - 90000), actualSession='S-1-5-5-0-42';
 app.setPath('userData', tmp);
-fs.writeFileSync(path.join(tmp,'settings.json'), JSON.stringify({autoCheck:false,trayAsked:true,bootPopup:mode !== 'off',lang:mode === 'fresh' ? 'ar' : 'en'}));
+fs.writeFileSync(path.join(tmp,'settings.json'), JSON.stringify({autoCheck:false,trayAsked:true,bootPopup:mode !== 'off',lang:mode === 'fresh' ? 'auto' : 'en',theme:mode === 'fresh-en' ? 'light' : 'dark'}));
 const errors = [];
 app.on('web-contents-created', (_e, wc) => {
   wc.on('console-message', (_ev, level, msg) => { if (level >= 3) errors.push(msg); });
@@ -20,8 +22,9 @@ if (mode !== 'preview') {
   process.argv.push('--boot-popup');
   require('../lib/win').isWin = true; // Only the host integration test; no Windows operations run.
   const boot = require('../lib/boot');
+  require('../lib/boot-card').readDevice = async () => mode === 'missing' ? { windowsLang } : { windowsLang, cpuMHz:3200, ramBytes:17179869184 };
   const wait = boot.waitForBoot;
-  boot.waitForBoot = (opts) => wait({ ...opts, read: async () => ({bootId:winBoot, secs:mode === 'missing' ? null : 29}), session: async () => actualSession, delays: [0,0] });
+  boot.waitForBoot = (opts) => wait({ ...opts, read: async () => ({bootId:winBoot, secs:mode === 'missing' ? null : 29, mainSecs:21, postSecs:8}), session: async () => actualSession, delays: [0,0] });
   if (mode === 'duplicate' || mode === 'relogin') fs.writeFileSync(marker,JSON.stringify({bootId:winBoot,identity:boot.popupIdentity(winBoot,mode === 'duplicate' ? actualSession : 'S-1-5-5-0-41')}));
 }
 require('../main');
@@ -76,7 +79,7 @@ app.on('will-quit', (e) => {
     await wc.executeJavaScript("[...document.querySelectorAll('#main button')].find(b=>b.textContent===T('bootPreview')).click(); void 0");
     const p = await until(() => pop()?.isVisible() && pop(), 'preview shown');
     assert.equal(await p.webContents.executeJavaScript("document.querySelector('#sample').textContent"), 'Preview · Sample');
-    assert.match(await p.webContents.executeJavaScript('document.body.innerText'),/Example startup time\s+27 seconds/);
+    assert.match(await p.webContents.executeJavaScript('document.body.innerText'),/Example startup time\s+27 sec/);
     assert.ok(!fs.existsSync(marker)); assert.ok(!fs.existsSync(trace));
     await snap('tweaks-startup-preview-real', p);
     await p.webContents.executeJavaScript("document.querySelector('#open').click(); void 0");
@@ -88,16 +91,25 @@ app.on('will-quit', (e) => {
   const p = await until(() => pop()?.isVisible() && pop(), 'sign-in card shown');
   const seen = JSON.parse(fs.readFileSync(marker,'utf8'));
   assert.equal(seen.identity, require('../lib/boot').popupIdentity(winBoot,actualSession));
-  assert.equal(JSON.parse(fs.readFileSync(trace,'utf8')).phase, mode==='fresh' ? 'shownWithReading' : 'shownNoReading');
+  assert.equal(JSON.parse(fs.readFileSync(trace,'utf8')).phase, fresh ? 'shownWithReading' : 'shownNoReading');
   const text = await p.webContents.executeJavaScript('document.body.innerText');
-  if (mode === 'fresh') {
-    assert.match(text,/(?:٢٩|29) ثانية/);
-    assert.equal(await p.webContents.executeJavaScript('document.documentElement.dir'),'rtl');
+  if (fresh) {
+    assert.match(text,mode === 'fresh' ? /(?:٢٩|29) ثانية/ : /29 sec/);
+    assert.equal(await p.webContents.executeJavaScript('document.documentElement.dir'),mode === 'fresh' ? 'rtl' : 'ltr');
+    assert.match(await p.webContents.executeJavaScript("document.querySelector('#mainSecs').textContent"),mode === 'fresh' ? /٢١/ : /21 sec/);
+    assert.match(await p.webContents.executeJavaScript("document.querySelector('#postSecs').textContent"),mode === 'fresh' ? /٨/ : /8 sec/);
+    assert.match(await p.webContents.executeJavaScript("document.querySelector('#cpu').textContent"),mode === 'fresh' ? /٣٫٢٠/ : /3.20 GHz/);
+    assert.match(await p.webContents.executeJavaScript("document.querySelector('#ram').textContent"),mode === 'fresh' ? /١٦/ : /16 GiB/);
   } else {
     assert.match(text,/Startup time unavailable/);
-    assert.doesNotMatch(text,/\d+ seconds/);
+    assert.doesNotMatch(text,/\d+ sec/);
+    assert.equal(await p.webContents.executeJavaScript("document.querySelector('#mainSecs').textContent"),'Not available');
+    assert.equal(await p.webContents.executeJavaScript("!!document.querySelector('.mid svg')"),false);
   }
-  assert.equal(await p.webContents.executeJavaScript("document.querySelector('#card').scrollHeight <= innerHeight - 8"),true);
+  const wa = require('electron').screen.getPrimaryDisplay().workArea, b = p.getBounds();
+  assert.equal(b.x, windowsLang.startsWith('ar') ? wa.x + 12 : wa.x + wa.width - b.width - 12);
+  assert.ok(b.y >= wa.y && b.y + b.height < wa.y + wa.height);
+  assert.equal(await p.webContents.executeJavaScript("document.querySelector('#card').scrollHeight <= innerHeight"),true);
   await snap('tweaks-startup-'+mode+'-real',p);
   passed = true;
   await until(() => !pop(), 'card auto-close after display');

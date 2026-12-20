@@ -144,6 +144,12 @@ body.light #nav .grp{color:#556}
 
 .pb-it .n>span.pb-res{font-weight:700;font-size:13.5px}.pb-it .n>b{display:block}
 .pb-it .n>span.ok{color:var(--ok)}.pb-it .n>span.wr{color:var(--wr)}
+body.light .pb-it .n>span.ok{color:#17613c}body.light .pb-it .n>span.wr{color:#854000}
+.game-outcome{display:grid;gap:9px}.game-outcome h3{margin:0}.game-step{display:flex;gap:8px 24px;flex-wrap:wrap;justify-content:space-between;border-top:1px solid var(--pn2);padding-top:8px}.game-step bdi{overflow-wrap:anywhere}
+body.light .game-outcome .ok,body.light .service-outcome .ok{color:#17613c}body.light .game-outcome .wr,body.light .service-outcome .wr,body.light #job .wr{color:#854000}
+body.light .ms-gate,body.light .surface-outcome .wr,body.light .wipe-status.wr{color:#854000}body.light .surface-outcome .ok,body.light #job .ok,body.light .wipe-status.ok{color:#17613c}
+.printer-item{display:inline-block;margin-inline-end:8px;overflow-wrap:anywhere;max-width:100%}
+.pb-it .n>span bdi{overflow-wrap:anywhere}
 
 /* Settings is independent of expandable navigation, but remains above the existing status area. */
 #nav{overflow:hidden;flex-shrink:0}
@@ -176,3 +182,21 @@ body.light #main [role=status].bd{color:#a62828}
 .tw-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.tw-metrics>div{border-radius:7px;background:var(--bg);border:1px solid var(--pn2);padding:7px 10px;display:flex;flex-direction:column;gap:4px;min-width:0}.tw-metrics strong{font-size:16px;overflow-wrap:anywhere}.tw-metrics span{font-size:12px;color:var(--mu)}.tw-tabs{background:var(--pn);display:flex;gap:4px;border-radius:8px;padding:3px;flex-wrap:wrap}.tw-tabs button{padding:5px 11px;background:transparent;color:var(--tx)}.tw-tabs button.on{background:#244679;color:#f5f8ff}body.light .tw-tabs button.on{background:#d7e7ff;color:#123870}
 .tw-items{background:var(--pn);border-radius:9px;border:1px solid var(--pn2);overflow:hidden}.tw-item{display:flex;align-items:center;gap:11px;padding:9px 12px;border-bottom:1px solid var(--pn2)}.tw-item:last-child{border-bottom:0}.tw-item input{flex:none;margin:0}.tw-info{flex:1;min-width:0}.tw-info .muted{font-size:12px;margin-top:3px}.tw-info details div{word-break:normal}.tw-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:var(--pn);border:1px solid var(--pn2);border-radius:9px;padding:9px 12px;position:sticky;bottom:0;z-index:2}.tw-map{position:relative;height:249px;overflow:hidden;border-radius:8px}.tw-tile{position:absolute;display:flex;align-items:flex-start;justify-content:flex-end;flex-direction:column;gap:3px;border:2px solid var(--bg);border-radius:7px;overflow:hidden;padding:9px;text-align:start;font-size:13px;color:#fff}.tw-tile[aria-pressed=true]{outline:2px solid #a4c8ff;outline-offset:-4px}.tw-tile b,.tw-tile span{max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.tw-tile.tiny{padding:0}.tw-tile.tiny>*{visibility:hidden}.tw-tile.shade0{background:#255298}.tw-tile.shade1{background:#1f5c70}.tw-tile.shade2{background:#474a70}.tw-tile.shade3{background:#565075}.tw-tile.shade4{background:#315080}.tw-tile.shade5{background:#3f5572}#modal .box{max-height:88vh;overflow:auto}#modalBody p{overflow-wrap:anywhere}
 .tw-head,.tw-stack,.tw-item,.tw-callout,.tw-bar,.tw-panel{line-height:1.55}.tw-stack .muted,.tw-panel summary{color:#afb9ca}body.light .tw-stack .muted,body.light .tw-panel summary{color:#526071}.tw-panel{padding:10px 13px}.tw-panel .tw-path,.tw-metrics strong .tw-path{font-size:inherit}.tw-panel summary{width:max-content;max-width:100%}.tw-item .muted{font-size:12px}.tw-item .tw-path{font-size:12px}.tw-tile .tw-path{font-size:inherit}.tw-bar .tw-path{font-size:inherit}
+/* Measured update and Large Files status, with a bar only when there's real percent data. */
+.measured-task{display:grid;gap:8px;margin:0 0 12px}.measured-task[hidden],.measured-task progress[hidden],.update-state + progress[hidden]{display:none}
+.measured-task p{margin:0;overflow-wrap:anywhere}.measured-task p:empty,.update-state:empty{display:none}
+.measured-technical{font-size:12px;overflow-wrap:anywhere;unicode-bidi:isolate}.update-state{margin:8px 0}.measured-task progress,.update-state + progress{display:block;width:100%;height:10px;accent-color:var(--ac)}
+.big-scope{max-width:min(100%,26rem)}
+.measured-task progress,.update-state + progress{appearance:none;border:0;border-radius:5px;overflow:hidden}
+.measured-task progress::-webkit-progress-bar,.update-state + progress::-webkit-progress-bar{background:var(--pn2)}
+.measured-task progress::-webkit-progress-value,.update-state + progress::-webkit-progress-value{background:var(--ac)}
+
+/* Six review tools use the existing theme, RTL layout and destinations. */
+.rm-tab-row{margin:0 0 12px;flex-wrap:wrap}
+.rm-heading{font-size:17px;margin:0 0 4px}.rm-process{margin-top:14px}.rm-process p{margin:0}.rm-process .tw-stack{margin-top:2px}.rm-process .tw-stack:empty{display:none}.rm-small{font-size:11px}
+.rm-table-wrap{overflow:auto;border-radius:9px;border:1px solid var(--pn2);background:var(--pn);max-width:100%}.rm-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}.rm-table th,.rm-table td{padding:9px 13px;text-align:start;border-bottom:1px solid var(--pn2);vertical-align:top;overflow-wrap:anywhere}.rm-table thead th{color:var(--tx);background:var(--pn2);font-size:12px}.rm-table tbody th{font-weight:600}.rm-table tbody tr:last-child>*{border-bottom:0}.rm-table td bdi{white-space:nowrap}.rm-table thead th:not(:first-child),.rm-table td{text-align:center}
+.rm-field{display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}.rm-field select{max-width:100%;min-width:0}.rm-event-detail{white-space:pre-wrap;max-width:min(100%,60em);word-break:normal;overflow-wrap:anywhere;color:var(--tx)}.tw-info:has(.rm-event-detail){min-width:0}.rm-space-advanced:not([open])>div{display:none}.rm-space-advanced>div{margin-top:10px}.rm-queue-choices{max-height:min(40vh,340px);overflow:auto}.rm-queue-choices label,.rm-queue-choices input{cursor:pointer}.rm-queue-choices input:disabled{cursor:default}input[type=search]{background:var(--pn);color:var(--tx);border:1px solid var(--pn2);border-radius:8px;padding:8px 10px;font:inherit}progress{accent-color:var(--ac);max-width:100%}
+.rm-tab-row:empty{display:none}
+.rm-battery-progress{display:block;width:100%;height:9px;appearance:none;border:0;border-radius:5px;overflow:hidden}
+.rm-battery-progress::-webkit-progress-bar{background:var(--pn2)}
+.rm-battery-progress::-webkit-progress-value{background:var(--ac)}

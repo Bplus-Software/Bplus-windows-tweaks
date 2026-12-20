@@ -106,12 +106,13 @@ function go(p) { state.page = p; renderNav(); renderPage(); }
 function renderPage() {
   const m = $('#main'); m.replaceChildren();
   if (!state.boot.isWin) m.append(h('div', { class: 'banner' }, T('notWindows')));
-  ({ dashboard, clean: tempReviewEntry, optimize, startup: startupReviewEntry, apps, disk, privacy, restore, settings, registry: registryReview, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: diskHealthReview, network: networkPage, diskmap: spaceReview, device: devicePage, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, forcedel: forcedelPage, problems: problemsPage }[state.page])(m);
+  ({ dashboard, clean: tempReviewEntry, optimize, startup: startupReviewEntry, apps: roadmapApps, disk, privacy, restore, settings, registry: registryReview, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: diskHealthReview, network: networkPage, diskmap: spaceReview, device: roadmapDevice, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, forcedel: forcedelPage, problems: roadmapProblems }[state.page])(m);
 }
 
 // ---------- Dashboard ----------
 async function dashboard(m) {
   m.append(h('h1', {}, T('dashboard')));
+  rmProcessPanel(m);
   const box = h('div', {}); m.append(box);
   const row = h('div', { class: 'row' }, h('button', { id: 'anBtn', onclick: runScore }, T('analyze')));
   async function runScore() {
@@ -138,20 +139,25 @@ async function dashboard(m) {
     h('div', { class: 'tophead' }, h('div', {}, h('h3', {}, T('cpuTemp')), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempLive' }, '')),
       h('div', { class: 'tval' }, h('div', { class: 'big sm', id: 'tempVal', style: 'font-size:22px' }, T('tempReading')), h('div', { class: 'muted', style: 'font-size:12px', id: 'tempNote' }, T('tempWait')))),
     h('div', { id: 'tempChart', class: 'tchart' }), h('div', { class: 'tstats', id: 'tempStats' }));
+  const knownQuantity = (total, amount) => Number.isFinite(total) && total > 0 && Number.isFinite(amount) && amount >= 0 && amount <= total;
   const ph = () => h('span', { class: 'skel' }, '\u00A0\u00A0\u00A0\u00A0\u00A0');
   function draw() {
     const r = state.dash, sy = r ? r.sys : state.sysPart;
-    const col = r ? (r.score >= 85 ? 'ok' : r.score >= 60 ? 'wr' : 'bd') : '';
-    const du = sy && sy.disk.total ? (1 - sy.disk.free / sy.disk.total) : 0, mu = sy ? sy.mem.used / sy.mem.total : 0;
+    const hasScore = Number.isFinite(r?.score);
+    const col = hasScore ? (r.score >= 85 ? 'ok' : r.score >= 60 ? 'wr' : 'bd') : '';
+    const diskKnown = knownQuantity(sy?.disk?.total, sy?.disk?.free), memKnown = knownQuantity(sy?.mem?.total, sy?.mem?.used);
+    const du = diskKnown ? (1 - sy.disk.free / sy.disk.total) : null, mu = memKnown ? sy.mem.used / sy.mem.total : null;
     const safe = r ? r.items.filter((i) => i.safety === 'safe').reduce((a, i) => a + i.size, 0) : 0, rev = r ? r.items.filter((i) => i.safety === 'review').reduce((a, i) => a + i.size, 0) : 0;
-    const bar = (v) => h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(v * 100) + '%' }));
+    const bar = (v) => v == null ? null : h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(v * 100) + '%' }));
     const kv = (k, v, id, extra) => h('div', { class: 'kv' }, h('span', { class: 'muted' }, k), h('b', Object.assign({}, id ? { id } : {}, extra || {}), v));
     const wait = h('div', { class: 'muted', style: 'font-size:13px' }, h('span', { class: 'spin' }), ' ' + T('analyzing'));
+    const scoreMissing = () => h('div', { class: 'muted', role: 'status' }, T('dashScoreIncomplete'));
+    const noReading = () => h('span', { role: 'status' }, T('tempNA'));
     const dm = h('div', { class: 'dgrid' },
-      h('div', { class: 'card hc' }, h('h3', {}, T('healthScore')), r ? gauge(r.score, col) : wait, r ? h('div', { class: 'muted c', style: 'font-size:12px' }, T('outOf100')) : null),
-      h('div', { class: 'card' }, h('h3', {}, T('diskC')), sy ? h('div', { class: 'muted' }, fmt(sy.disk.total - sy.disk.free) + ' ' + T('of') + ' ' + fmt(sy.disk.total)) : ph(), bar(du),
-        h('div', { class: 'kvs' }, kv(T('freeSp'), sy ? fmt(sy.disk.free) : ph()), kv(T('dType'), '...', 'dvType'), kv(T('dHealth'), '...', 'dvHealth'), kv(T('dRW'), '...', 'dvRW', { style: 'direction:ltr' }))),
-      h('div', { class: 'card' }, h('h3', {}, T('memory')), sy ? h('div', { class: 'muted' }, fmt(sy.mem.used) + ' ' + T('of') + ' ' + fmt(sy.mem.total)) : ph(), bar(mu),
+      h('div', { class: 'card hc' }, h('h3', {}, T('healthScore')), hasScore ? gauge(r.score, col) : r ? scoreMissing() : wait, hasScore ? h('div', { class: 'muted c', style: 'font-size:12px' }, T('outOf100')) : null),
+      h('div', { class: 'card', id: 'dashDisk' }, h('h3', {}, T('diskC')), diskKnown ? h('div', { class: 'muted' }, fmt(sy.disk.total - sy.disk.free) + ' ' + T('of') + ' ' + fmt(sy.disk.total)) : sy ? h('div', { class: 'muted' }, noReading()) : ph(), bar(du),
+        h('div', { class: 'kvs' }, kv(T('freeSp'), diskKnown ? fmt(sy.disk.free) : sy ? noReading() : ph(), 'dashDiskFree'), kv(T('dType'), '...', 'dvType'), kv(T('dHealth'), '...', 'dvHealth'), kv(T('dRW'), '...', 'dvRW', { style: 'direction:ltr' }))),
+      h('div', { class: 'card' }, h('h3', {}, T('memory')), memKnown ? h('div', { class: 'muted' }, fmt(sy.mem.used) + ' ' + T('of') + ' ' + fmt(sy.mem.total)) : sy ? h('div', { class: 'muted' }, noReading()) : ph(), bar(mu),
         h('div', { class: 'kvs' },
           h('div', { class: 'kv ramRow' }, h('button', { class: 'sec', id: 'ramBtn', onclick: freeRam }, T('freeRam')),
             h('span', { class: 'muted', style: 'font-size:12px;white-space:nowrap' }, T('ramEvery')), h('select', { onchange: async (e) => { state.boot.settings = await call('settings:set', { ramAuto: +e.target.value }); } }, [0, 5, 10, 30, 60].map((v) => h('option', { value: v, selected: (state.boot.settings.ramAuto || 0) === v }, v ? v + ' ' + T('minShort') : T('toggleOff'))))),
@@ -160,7 +166,7 @@ async function dashboard(m) {
       h('div', { class: 'card' }, h('h3', {}, T('startupApps')), r ? h('div', { class: 'big sm' }, r.startupEnabled) : h('div', { class: 'big sm' }, ph()), h('div', { class: 'muted', style: 'font-size:12px' }, T('enabled'))),
       tempCard,
       h('div', { class: 'card span2' }, h('h3', {}, T('whyScore')),
-        r ? (r.factors.length ? r.factors.map((f) => h('div', { class: 'factor' }, h('span', {}, T('f_' + f.key) + ' (' + f.detail + ')'), h('b', { class: 'bd' }, '-' + f.points))) : h('div', { class: 'ok' }, T('nothingWrong'))) : wait.cloneNode(true),
+        hasScore ? (r.factors.length ? r.factors.map((f) => h('div', { class: 'factor' }, h('span', {}, T('f_' + f.key) + ' (' + f.detail + ')'), h('b', { class: 'bd' }, '-' + f.points))) : h('div', { class: 'ok' }, T('nothingWrong'))) : r ? scoreMissing() : wait.cloneNode(true),
         h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'sec', onclick: () => go('optimize') }, T('goOptimize')))),
       h('div', { class: 'card' }, h('h3', {}, T('scanSummary')),
         h('div', { class: 'factor' }, h('span', { class: 'ok' }, '\u25cf ' + T('safeRemove')), h('b', {}, r ? fmt(safe) : ph())),
@@ -191,11 +197,11 @@ async function dashboard(m) {
     const junk = state.dash.items.filter((i) => i.safety === 'safe').reduce((s, i) => s + i.size, 0);
     if (junk > 500 * 1048576) R.push(['rJunk', fmt(junk), 'clean', 'goClean']);
     if (state.dash.startupEnabled > 8) R.push(['rStartup', state.dash.startupEnabled, 'startup', 'rGoStartup']);
-    const mem = state.dash.sys.mem; if (mem.used / mem.total > 0.8) R.push(['rRam', Math.round(100 * mem.used / mem.total) + '%', 'dashboard', 'freeRam']);
-    const dk = state.dash.sys.disk; if (dk.total && dk.free / dk.total < 0.15) R.push(['rDisk', fmt(dk.free), 'diskmap', 'rGoDisk']);
+    const mem = state.dash.sys.mem; if (knownQuantity(mem?.total, mem?.used) && mem.used / mem.total > 0.8) R.push(['rRam', Math.round(100 * mem.used / mem.total) + '%', 'dashboard', 'freeRam']);
+    const dk = state.dash.sys.disk; if (knownQuantity(dk?.total, dk?.free) && dk.free / dk.total < 0.15) R.push(['rDisk', fmt(dk.free), 'diskmap', 'rGoDisk']);
     if (state.driveHealth && !/healthy/i.test(state.driveHealth)) R.push(['rHealth', state.driveHealth, 'badsectors', 'rGoHealth']);
     if (state.swCount > 0) R.push(['rUpd', state.swCount, 'swupdate', 'rGoUpd']);
-    el.replaceChildren(...(R.length ? R.slice(0, 4).map(([k, v, pg, bt]) => h('div', { class: 'rec' }, h('span', {}, T(k).replace('{v}', v)), h('button', { class: 'sec', style: 'padding:5px 14px;font-size:12px;flex:none', onclick: () => (pg === 'dashboard' ? freeRam() : go(pg)) }, T(bt)))) : [h('div', { class: 'ok' }, T('rNone'))]));
+    el.replaceChildren(...(R.length ? R.slice(0, 4).map(([k, v, pg, bt]) => h('div', { class: 'rec' }, h('span', {}, T(k).replace('{v}', v)), h('button', { class: 'sec', style: 'padding:5px 14px;font-size:12px;flex:none', onclick: () => (pg === 'dashboard' ? freeRam() : go(pg)) }, T(bt)))) : [h('div', { class: Number.isFinite(state.dash.score) ? 'ok' : 'muted' }, T(Number.isFinite(state.dash.score) ? 'rNone' : 'dashScoreIncomplete'))]));
   }
   if (state.swCount === undefined) call('sw:list').then((x) => { state.swCount = x && x.items ? x.items.length : 0; drawRecs(); }).catch(() => {});
   setTimeout(() => showDrive().then(() => { drawRecs(); }), 300);
@@ -389,24 +395,53 @@ async function startup(m, nested = false) {
 }
 
 // ---------- Apps ----------
-async function apps(m) {
-  m.append(h('h1', {}, T('appsTitle')), h('p', { class: 'sub' }, T('appsSub')));
-  let l = [];
-  let readFailed = false;
-  const key = (a) => a.name + '|' + a.version;
-  const pending = new Set(); // programs whose uninstaller was started, waiting for them to leave the list
-  const leftBox = h('div', {});
-  // After an uninstall: offer to look for what the program left behind. Nothing is removed until the user ticks items and confirms.
+const appKey = (a) => a.name + '|' + a.version;
+const pendingUninstalls = new Map();
+const leftBox = h('div', { 'aria-live': 'polite' });
+let uninstallTimer = null, inventoryRequest = null, updateAppsInventory = null;
+function readAppsInventory() {
+  if (inventoryRequest) return inventoryRequest;
+  inventoryRequest = (async () => {
+    const list = await call('apps:list');
+    if (Array.isArray(list)) {
+      const keys = new Set(list.map(appKey));
+      for (const [key, pending] of pendingUninstalls) {
+        if (keys.has(key)) continue;
+        pendingUninstalls.delete(key);
+        const stillInstalled = list.some((a) => String(a.name).trim().toLowerCase() === pending.name.trim().toLowerCase());
+        leftOffer(key, pending.name, stillInstalled ? 'loStillInstalled' : null);
+        if (state.page !== 'apps') toast(T(stillInstalled ? 'loStillInstalled' : 'loAutoNotice'));
+      }
+    }
+    updateAppsInventory?.(list);
+    return list;
+  })().finally(() => { inventoryRequest = null; });
+  return inventoryRequest;
+}
+function pollUninstalls() {
+  if (uninstallTimer !== null) return;
+  const tick = async () => {
+    uninstallTimer = null;
+    for (const [key, pending] of pendingUninstalls) {
+      if (Date.now() < pending.expires) continue;
+      pendingUninstalls.delete(key);
+      if (state.page === 'apps') toast(T('loUninstallUnconfirmed'));
+    }
+    try { await readAppsInventory(); } catch (_) { updateAppsInventory?.(null); }
+    finally { if (pendingUninstalls.size && uninstallTimer === null) uninstallTimer = setTimeout(tick, 4000); }
+  };
+  uninstallTimer = setTimeout(tick, 4000);
+}
+function leftOffer(key, name, blocked = null) {
   const KINDS = { folder: 'lo_kFolder', appdata: 'lo_kData', shortcut: 'lo_kLnk', regkey: 'lo_kReg', service: 'lo_kSvc', task: 'lo_kTask' };
-  function leftOffer(k, nameOnly) {
-    const name = nameOnly || String(k).split('|')[0];
     const card = h('div', { class: 'card', style: 'margin-bottom:12px' }); leftBox.prepend(card);
     const close = () => card.remove();
-    card.replaceChildren(h('h3', {}, T('lo_done').replace('{n}', name)), h('p', { class: 'muted' }, T('lo_ask')), h('div', { class: 'row' }, h('button', { onclick: () => scanIt() }, T('lo_scan')), h('button', { class: 'sec', onclick: close }, T('lo_skip'))));
+    if (blocked) { card.append(h('h3', {}, name), h('p', { class: 'wr' }, T(blocked)), h('button', { class: 'sec', onclick: close }, T('lo_close'))); return; }
+    void scanIt();
     async function scanIt() {
-      card.replaceChildren(h('h3', {}, name), h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ' + T('lo_scanning')));
-      const r = await call('lo:scan', nameOnly ? '' : k, nameOnly || '');
-      if (!r || r.error || r.ok === false) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, r && r.reason === 'nameTooGeneric' ? T('lo_generic') : T('lo_scanFail')), h('div', { class: 'row' }, h('button', { class: 'sec', onclick: close }, T('lo_close')))); return; }
+      card.replaceChildren(h('h3', {}, key ? T('lo_done').replace('{n}', name) : name), h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ' + T('lo_scanning')));
+      const r = await call('lo:scan', key, key ? '' : name).catch(() => null);
+      if (!r || !Array.isArray(r.items) || r.ok === false) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, r?.error ? T(r.error) : r?.reason === 'nameTooGeneric' ? T('lo_generic') : T('lo_scanFail')), h('div', { class: 'row' }, h('button', { onclick: scanIt }, T('lo_scan')), h('button', { class: 'sec', onclick: close }, T('lo_close')))); return; }
       show(r);
     }
     function show(r) {
@@ -416,7 +451,7 @@ async function apps(m) {
       function draw2() {
         const basic = r.items.filter((i) => i.basic), adv = r.items.filter((i) => !i.basic);
         if (!r.items.length) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'ok' }, T('lo_none')), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
-        card.replaceChildren(h('h3', {}, T('lo_found').replace('{n}', r.items.length)), h('p', { class: 'muted' }, T('lo_review')),
+        card.replaceChildren(h('h3', {}, name + ': ' + T('lo_found').replace('{n}', r.items.length)), h('p', { class: 'muted' }, T('lo_review')),
           basic.length ? h('div', { class: 'lo-grp' }, T('lo_basic')) : null, ...basic.map(rowOf),
           adv.length ? h('button', { class: 'sec', style: 'margin-top:10px', onclick: () => { advOpen = !advOpen; draw2(); } }, (advOpen ? '\u25BE ' : '\u25B8 ') + T('lo_adv') + ' (' + adv.length + ')') : null,
           advOpen ? h('p', { class: 'wr', style: 'font-size:12.5px' }, T('lo_advWarn')) : null, ...(advOpen ? adv.map(rowOf) : []),
@@ -427,8 +462,8 @@ async function apps(m) {
         const ids = [...sel]; if (!ids.length) { toast(T('lo_pick')); return; }
         if (!(await confirmBox(T('lo_confirm').replace('{n}', ids.length), [], T('lo_remove')))) return;
         card.replaceChildren(h('h3', {}, name), h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ' + T('lo_removing')));
-        const x = await call('lo:clean', ids);
-        if (x.error) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, x.error === 'restorePointRequired' ? T('lo_rpRequired') : x.error), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
+        const x = await call('lo:clean', r.token, ids);
+        if (x.error) { card.replaceChildren(h('h3', {}, name), h('p', { class: 'wr' }, x.error === 'restorePointRequired' ? T('lo_rpRequired') : T(x.error)), h('div', { class: 'row' }, h('button', { onclick: close }, T('lo_close')))); return; }
         const adminFail = (x.results || []).some((y) => !y.ok && y.reason === 'admin');
         card.replaceChildren(h('h3', { class: 'ok' }, T('lo_removed').replace('{n}', x.done)), x.failed ? h('p', { class: 'wr' }, T('lo_failed').replace('{n}', x.failed) + (adminFail ? ' ' + T('lo_needAdmin') : '')) : null,
           h('p', { class: 'muted' }, (x.restorePoint ? T('lo_rp') + ' ' : T('lo_noRp') + ' ') + T('lo_undoNote')),
@@ -436,80 +471,133 @@ async function apps(m) {
       }
       draw2();
     }
-  }
+}
+async function apps(m) {
+  m.append(h('h1', {}, T('appsTitle')), h('p', { class: 'sub' }, T('appsSub')));
+  let l = [], readFailed = false;
   const nameIn = h('input', { type: 'text', placeholder: T('lo_byNamePh') });
   const byName = h('details', { style: 'margin:0 0 12px' }, h('summary', { class: 'muted', style: 'cursor:pointer' }, T('lo_byName')), h('div', { class: 'row', style: 'margin-top:8px' }, nameIn, h('button', { class: 'sec', onclick: () => { const v = nameIn.value.trim(); if (v.length >= 3) leftOffer('', v); else toast(T('lo_nameShort')); } }, T('lo_scan'))));
   const q = h('input', { type: 'text', placeholder: T('search') });
   let sortBy = 'size';
   const sortSel = h('select', { onchange: (e) => { sortBy = e.target.value; draw(); } }, [['size', T('sortSize')], ['name', T('sortName')], ['date', T('sortDate')]].map(([v, t]) => h('option', { value: v }, t)));
   const out = h('div', { class: 'list' });
-  let busy = false, alive = true, timer = null;
-  async function reload(silent) {
-    if (busy) return; busy = true;
-    try {
-      const n = await call('apps:list');
-      if (!alive) return;
-      readFailed = !Array.isArray(n);
-      if (readFailed) { draw(); return; }
-      const keys = new Set(n.map(key));
-      const gone = [...pending].filter((k) => !keys.has(k));
-      gone.forEach((k) => pending.delete(k));
-      l = n; draw();
-      if (gone.length && !silent) toast(T('uninstalled'));
-      gone.forEach((k) => leftOffer(k));
-    } finally { busy = false; }
+  function refresh(list) {
+    if (!out.isConnected) return;
+    readFailed = !Array.isArray(list);
+    if (!readFailed) l = list;
+    draw();
   }
-  function poll() {
-    clearInterval(timer);
-    let n = 0;
-    timer = setInterval(async () => {
-      if (!alive || !document.body.contains(out) || !pending.size || ++n > 150) { clearInterval(timer); pending.clear(); if (alive) draw(); return; }
-      await reload();
-    }, 4000);
-  }
+  updateAppsInventory = refresh;
+  const reload = () => readAppsInventory().catch(() => refresh(null));
   function draw() {
     const f = l.filter((a) => a.name.toLowerCase().includes(q.value.toLowerCase())).sort((x, y) => sortBy === 'name' ? x.name.localeCompare(y.name) : sortBy === 'date' ? String(y.installDate || '').localeCompare(String(x.installDate || '')) : (y.sizeKB || 0) - (x.sizeKB || 0));
     out.replaceChildren(...f.map((a) => {
-      const edge = a.uninstallAvailability === 'unverifiedEdge', wait = pending.has(key(a));
+      const edge = a.uninstallAvailability === 'unverifiedEdge', wait = pendingUninstalls.has(appKey(a));
       const size = a.sizeKB ? fmt(a.sizeKB * 1024) : '';
       return h('div', { class: 'item' + (edge ? ' edgeInventory' : '') }, h('div', { class: 't' }, h('b', {}, a.name), h('span', {}, [a.publisher, a.version, a.installDate].filter(Boolean).join('  |  ')),
         edge ? h('p', { class: 'muted edgeInstallNote' }, T('appsEdgeUnavailable')) : null),
         h('span', { class: 'sz', title: size ? T('appsSizeEstimate') : '' }, size, edge && size ? h('small', { class: 'muted' }, T('appsEstimated')) : null),
         edge ? null : wait ? h('span', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('uninstalling'))
-          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T(started?.reason === 'unverifiedEdge' ? 'appsEdgeUnavailable' : 'failed')); return; } state.dash = null; pending.add(key(a)); draw(); poll(); } } }, T('uninstall')));
+          : h('button', { class: 'sec', onclick: async () => { if (await confirmBox(T('confirmUninstall') + ' ' + a.name + '?', [], T('confirmOpenUninstaller'))) { const started = await call('apps:uninstall', a.id); if (started !== true) { toast(T(started?.error === 'rmQueueBusy' ? 'rmQueueBusy' : started?.reason === 'unverifiedEdge' ? 'appsEdgeUnavailable' : 'failed')); return; } state.dash = null; pendingUninstalls.set(appKey(a), { name: a.name, expires: Date.now() + 10 * 60000 }); draw(); pollUninstalls(); } } }, T('uninstall')));
     }));
     if (!f.length && !readFailed) out.replaceChildren(h('p', { class: 'muted' }, T('none')));
     if (readFailed) out.prepend(h('p', { class: 'wr', role: 'status' }, T('appsReadFailed')));
   }
-  const onFocus = () => { if (alive && out.isConnected) reload(true); };
+  const onFocus = () => { if (out.isConnected) reload(); };
   window.addEventListener('focus', onFocus);
-  new MutationObserver((_, ob) => { if (!out.isConnected) { alive = false; clearInterval(timer); window.removeEventListener('focus', onFocus); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver((_, ob) => { if (!out.isConnected) { if (updateAppsInventory === refresh) updateAppsInventory = null; window.removeEventListener('focus', onFocus); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
   q.addEventListener('input', draw);
-  m.append(leftBox, h('div', { class: 'row' }, q, sortSel, h('button', { class: 'sec', onclick: () => reload(true) }, T('refresh'))), byName, out); out.replaceChildren(loading()); await reload(true);
+  m.append(leftBox, h('div', { class: 'row' }, q, sortSel, h('button', { class: 'sec', onclick: reload }, T('refresh'))), byName, out); out.replaceChildren(loading()); await reload();
 }
 
 // ---------- Big files ----------
+const bigModel = { where: 'common', path: null, min: 100, kind: '', result: null, active: false, picking: false, progress: null, stopping: false };
+let bigPaint = () => {};
 async function disk(m) {
   m.append(h('h1', {}, T('diskTitle')), h('p', { class: 'sub' }, T('diskSub')));
-  const min = h('input', { type: 'number', value: 100, min: 10, max: 5000, style: 'width:100px' });
+  const b = bigModel;
+  const min = h('input', { type: 'number', value: b.min, min: 10, max: 5000, step: 1, style: 'width:100px', 'aria-label': T('minSize'), oninput: () => { b.min = min.value; b.result = null; bigPaint(); } });
   const out = h('div', { class: 'list' });
-  async function go2() {
-    out.replaceChildren(h('p', { class: 'muted' }, h('span', { class: 'spin' }), ' ', T('analyzing')));
-    const r = await call('disk:big', +min.value);
-    const l = Array.isArray(r) ? r : r?.files;
+  const status = h('p', { class: 'muted', role: 'status' });
+  const where = h('select', { class: 'big-scope', 'aria-label': T('bigWhere') }, h('option', { value: 'common' }, T('dupWhereCommon')), h('option', { value: 'folder' }, T('dupWhereFolder')));
+  const folder = h('button', { class: 'sec', onclick: pick }, T('dupChangeFolder'));
+  const folderName = h('span', { class: 'muted tw-path', dir: 'auto' });
+  const volumeNote = h('p', { class: 'muted' });
+  const kind = h('select', { 'aria-label': T('bigKind'), onchange: () => { b.kind = kind.value; paintResults(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v, selected: b.kind === v }, t)));
+  const scan = h('button', { onclick: start }, T('scan'));
+  const stop = h('button', { class: 'sec', hidden: true, onclick: async () => { b.stopping = true; bigPaint(); await call('disk:bigStop'); } }, T('bigStop'));
+  const value = () => b.where === 'drive' ? 'drive:' + b.path : b.where;
+  const paint = bigPaint = (results = true) => {
+    if (!out.isConnected) return;
+    where.value = value();
+    where.disabled = folder.disabled = scan.disabled = b.active || b.picking;
+    min.disabled = b.active;
+    folder.hidden = b.where !== 'folder';
+    folderName.textContent = b.where === 'folder' ? b.path : '';
+    stop.hidden = !b.active;
+    stop.disabled = b.stopping;
+    status.textContent = b.stopping ? T('bigStopping') : b.active ? (b.progress ? T('bigScanningCounts').replace('{files}', twNum(b.progress.checked)).replace('{folders}', twNum(b.progress.dirs)) : T('bigScanning')) : '';
+    if (results) paintResults();
+  };
+  async function pick() {
+    b.picking = true; bigPaint(false);
+    try {
+      const p = await call('disk:bigPick');
+      if (typeof p === 'string') { b.where = 'folder'; b.path = p; b.result = null; }
+      else if (p?.error) toast(T('bigInvalidScope'));
+    } catch (_) { toast(T('bigInvalidScope')); }
+    finally { b.picking = false; bigPaint(); }
+  }
+  where.addEventListener('change', () => {
+    const next = where.value;
+    if (next === 'folder') { void pick(); return; }
+    b.where = next.startsWith('drive:') ? 'drive' : 'common';
+    b.path = b.where === 'drive' ? next.slice(6) : null;
+    b.result = null; bigPaint();
+  });
+  async function start() {
+    if (b.active || b.picking || !min.reportValidity()) return;
+    b.active = true; b.result = b.progress = null;
+    bigPaint();
+    const off = window.api.on('disk:bigProgress', (p) => { b.progress = p; bigPaint(false); });
+    try { b.result = await call('disk:big', +min.value, { where: b.where, path: b.path }); }
+    catch (_) { b.result = { error: 'failed' }; }
+    finally { off(); b.active = b.stopping = false; bigPaint(); }
+  }
+  function paintResults() {
+    const r = b.result;
+    if (!r) { out.replaceChildren(); return; }
+    const l = Array.isArray(r) ? r : r.files;
     if (!Array.isArray(l)) { out.replaceChildren(twError(r)); return; }
     const kinds = { videos: /\.(mp4|mkv|avi|mov|wmv|webm|ts)$/i, archives: /\.(iso|zip|rar|7z|tar|gz|img|vhdx?)$/i };
-    const shown = l.filter((f) => !bigKind || (bigKind === 'other' ? !kinds.videos.test(f.path) && !kinds.archives.test(f.path) : kinds[bigKind].test(f.path)));
-    const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ' + fmt(shown.reduce((x, f) => x + f.size, 0)));
-    out.replaceChildren(r.info ? h('p', { class: ['partial','unavailable'].includes(r.info.status) ? 'wr' : 'muted', role: 'status' }, twScanState(r.info), ' · ', twScanCounts(r.info)) : null,
+    const shown = l.filter((f) => !b.kind || (b.kind === 'other' ? !kinds.videos.test(f.path) && !kinds.archives.test(f.path) : kinds[b.kind].test(f.path)));
+    const tot = h('p', { class: 'muted' }, shown.length + ' ' + T('files') + '  |  ', h('bdi', { dir: 'ltr' }, fmt(shown.reduce((x, f) => x + f.size, 0))));
+    out.replaceChildren(r.info ? h('p', { class: ['partial','unavailable'].includes(r.info.status) ? 'wr' : 'muted', role: 'status' }, r.stopped ? T('bigStopped') : twScanState(r.info), ' · ', twScanCounts(r.info)) : null,
       r.total > l.length ? h('p', { class: 'muted' }, tw('ScanTopFiles').replace('{shown}', twNum(l.length)).replace('{total}', twNum(r.total))) : null,
-      shown.length || ['found','empty'].includes(r.info?.status) ? tot : null, ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, f.path.split(/[\\/]/).pop()), h('span', {}, f.path)), h('span', { class: 'sz' }, fmt(f.size)),
-      h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
-      h('button', { class: 'danger', onclick: async (e) => { const target = e.currentTarget; if (await confirmBox(T('toBin') + '?', [f.path], T('toBin'))) { const ok = await call('disk:trash', f.path); if (ok === true) target.closest('.item')?.remove(); else toast(T('failed')); } } }, T('toBin')))) : bigKind && l.length ? [h('p', { class: 'muted' }, T('none'))] : []));
+      shown.some((f) => f.canTrash === false) && !r.stopped ? h('p', { class: 'muted' }, T('bigOutsideReadOnly')) : null,
+      shown.length || ['found','empty'].includes(r.info?.status) ? tot : null,
+      ...(shown.length ? shown.map((f) => h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, h('bdi', { dir: 'auto' }, f.path.split(/[\\/]/).pop())), h('span', { title: f.path }, h('bdi', { dir: 'auto' }, f.path))), h('span', { class: 'sz' }, h('bdi', { dir: 'ltr' }, fmt(f.size))),
+        h('button', { class: 'sec', onclick: () => call('disk:reveal', f.path) }, T('showFolder')),
+        f.canTrash === true ? h('button', { class: 'danger', onclick: async () => {
+          if (!(await confirmBox(T('toBin') + '?', [f.path], T('toBin')))) return;
+          const ok = await call('disk:trash', f.path);
+          if (ok !== true) { toast(T('bigTrashFailed')); return; }
+          r.files = r.files.filter((item) => item.path !== f.path); r.total = Math.max(0, r.total - 1); bigPaint();
+        } }, T('toBin')) : null)) : b.kind && l.length ? [h('p', { class: 'muted' }, T('none'))] : []));
   }
-  let bigKind = '';
-  const kindSel = h('select', { onchange: (e) => { bigKind = e.target.value; go2(); } }, [['', T('kindAll')], ['videos', T('kindVideos')], ['archives', T('kindArchives')], ['other', T('kindOther')]].map(([v, t]) => h('option', { value: v }, t)));
-  m.append(h('div', { class: 'row' }, h('span', { class: 'muted' }, T('minSize')), min, kindSel, h('button', { onclick: go2 }, T('scan'))), out);
+  const controls = h('div', { class: 'card measured-task' }, h('div', { class: 'row' }, h('span', { class: 'muted' }, T('bigWhere')), where, folder, folderName), volumeNote,
+    h('div', { class: 'row' }, h('span', { class: 'muted' }, T('minSize')), min, kind, scan, stop), status);
+  m.append(controls, out);
+  if (b.where === 'drive') where.append(h('option', { value: value() }, T('dupWhereDrive') + ' ' + b.path));
+  paint();
+  volumeNote.textContent = T('bigDrivesLoading');
+  const drives = await call('disk:bigDrives').catch(() => null);
+  if (!controls.isConnected) return;
+  where.querySelectorAll('option').forEach((o) => { if (o.value.startsWith('drive:')) o.remove(); });
+  for (const d of drives?.items || []) where.append(h('option', { value: 'drive:' + d.root }, T('dupWhereDrive') + ' ' + d.root + (d.name ? ' · ' + d.name : '')));
+  if (b.where === 'drive' && !Array.from(where.options).some((o) => o.value === value())) where.append(h('option', { value: value() }, T('dupWhereDrive') + ' ' + b.path));
+  volumeNote.textContent = !drives || drives.error ? T('bigDrivesUnavailable') : '';
+  paint(false);
 }
 
 // ---------- Restore ----------
@@ -538,6 +626,7 @@ async function restore(m) {
 }
 
 // ---------- Settings ----------
+let selfRun = null, selfPaint = () => {};
 async function settings(m) {
   const s = state.boot.settings;
   const set = async (patch) => {
@@ -547,46 +636,72 @@ async function settings(m) {
   };
   m.append(h('h1', {}, T('setTitle')));
   const sel = (opts, cur, cb) => { const e = h('select', { onchange: (ev) => cb(ev.target.value) }, opts.map(([v, t]) => h('option', { value: v, selected: v === cur }, t))); return e; };
-  const stat = h('p', { class: 'muted' }); const prog = h('div', { class: 'bar', hidden: true }, h('i', { style: 'width:0' }));
-  const upd = h('div', {}); let rel = null;
-  const rows = (n) => h('div', { class: 'u-steps' }, ...n);
+  const stat = h('div', { class: 'muted update-state', role: 'status' });
+  const prog = h('progress', { hidden: true, max: 100, 'aria-label': T('u_stDl') });
+  const upd = h('div', {});
+  const checkButton = h('button', { onclick: () => check(false) }, T('checkNow'));
+  let rel = selfRun?.rel || null;
   function errorPanel(x) {
     if (x.error === 'checksum') { upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, T('u_checksum')), h('div', { class: 'row' }, h('button', { onclick: () => check(false) }, T('checkNow'))))); return; }
-    const why = x.error === 'cancelled' ? T('u_cancelled') : x.error === 'blocked' ? T('u_blocked') : x.error === 'download' ? T('u_dlFail') : x.error === 'noFile' ? T('u_noFile') : T('u_failGeneric');
-    const again = x.error === 'noRelease' ? () => check(false) : x.error === 'download' ? () => doInstall('now') : async () => finish(await call('update:installFile'));
-    upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, why),
-      x.detail ? h('p', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate;font-size:12px;word-break:break-word' }, x.detail) : null,
+    const why = ({ cancelled: 'u_cancelled', blocked: 'u_blocked', download: 'u_dlFail', noFile: 'u_noFile', busy: 'jobBusy' })[x.error] || 'u_failGeneric';
+    const again = ['noRelease', 'noFile', 'busy'].includes(x.error) ? () => check(false) : x.error === 'download' ? () => doInstall(selfRun?.mode || 'now') : () => doInstall('file');
+    upd.replaceChildren(h('div', { class: 'fdc u-err' }, h('b', {}, T('u_failTitle')), h('p', { class: 'wr' }, T(why)),
+      x.detail ? h('p', { class: 'muted measured-technical', dir: 'auto' }, x.detail) : null,
       x.error !== 'cancelled' && x.error !== 'download' ? h('p', { class: 'muted' }, T('u_fileSafe')) : null,
       h('div', { class: 'row' }, h('button', { onclick: again }, T('u_retry')), x.error !== 'cancelled' ? h('button', { class: 'sec', onclick: () => call('update:openDir') }, T('u_openFolder')) : null,
-        rel && rel.page ? h('button', { class: 'sec', onclick: () => call('open:link', rel.page) }, T('u_browser')) : null)));
+        rel?.page ? h('button', { class: 'sec', onclick: () => call('open:link', rel.page) }, T('u_browser')) : null)));
   }
   function finish(x) {
-    prog.hidden = true;
-    if (x && x.error) { stat.textContent = ''; errorPanel(x); return; }
-    if (x && x.downloaded) { stat.textContent = T('u_downloaded'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { onclick: async () => finish(await call('update:installFile')) }, T('u_installNow')), h('button', { class: 'sec', onclick: () => call('update:openDir') }, T('u_openFolder')))); return; }
-    if (x && x.onClose) { stat.textContent = T('u_onCloseSet'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { await call('update:cancelOnClose'); stat.textContent = T('u_onCloseOff'); upd.replaceChildren(); } }, T('u_cancelOnClose')))); return; }
-    if (x?.ok !== true) { errorPanel({ error: 'unknown' }); return; }
-    stat.textContent = T('u_launched'); upd.replaceChildren();
+    if (x?.error || x?.ok !== true) { stat.textContent = ''; errorPanel(x?.error ? x : { error: 'unknown' }); return; }
+    if (x.downloaded) { stat.textContent = T('u_downloaded'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { onclick: () => doInstall('file') }, T('u_installNow')), h('button', { class: 'sec', onclick: () => call('update:openDir') }, T('u_openFolder')))); return; }
+    if (x.onClose) { stat.textContent = T('u_onCloseSet'); upd.replaceChildren(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: async () => { await call('update:cancelOnClose'); selfRun = { cancelledClose: true }; selfPaint(); } }, T('u_cancelOnClose')))); return; }
+    stat.textContent = T('uInstallerStarted'); upd.replaceChildren();
   }
+  selfPaint = () => {
+    if (!stat.isConnected || !selfRun) return;
+    const { busy, stage, transfer, result, cancelledClose } = selfRun;
+    checkButton.disabled = busy === true;
+    prog.hidden = true;
+    if (cancelledClose) { stat.textContent = T('u_onCloseOff'); upd.replaceChildren(); return; }
+    if (!busy) { finish(result); return; }
+    const key = { start: 'uPreparing', download: 'uDownloading', retry: 'uRetrying', cache: 'uCheckingCache', verify: 'uVerifying', verified: 'uVerified', verifyLaunch: 'uVerifying', launch: 'uStartingInstaller' }[stage.s] || 'uPreparing';
+    let message = T(key);
+    if (stage.of && stage.n) message += ' · ' + T('u_attempt').replace('{n}', stage.n).replace('{of}', stage.of);
+    let measured = null;
+    if (stage.s === 'download') {
+      const known = transfer?.total > 0 && transfer.got <= transfer.total;
+      if (known) {
+        const pct = Math.floor(100 * transfer.got / transfer.total);
+        measured = h('bdi', { dir: 'ltr' }, pct + '% · ' + fmt(transfer.got) + ' / ' + fmt(transfer.total));
+        prog.value = pct; prog.hidden = false;
+      } else if (transfer) { message += ' · ' + T('uTotalUnknown'); measured = h('bdi', { dir: 'ltr' }, fmt(transfer.got)); }
+      else message += ' · ' + T('uWaitingForBytes');
+    }
+    stat.replaceChildren(message, measured ? ' · ' : null, measured);
+    upd.replaceChildren();
+  };
   async function doInstall(mode) {
-    upd.querySelectorAll('button').forEach((b) => { b.disabled = true; }); prog.hidden = false; prog.firstChild.style.width = '0';
-    const steps = { download: [T('u_stDl'), 'run'], verify: [T('u_stVerify'), 'wait'], launch: [T('u_stLaunch'), 'wait'] };
-    const paint = () => stat.replaceChildren(...Object.values(steps).map(([t, st]) => h('div', { class: st === 'done' ? 'ok' : st === 'run' ? '' : 'muted' }, (st === 'done' ? '\u2713 ' : st === 'run' ? '\u25B6 ' : '\u25CB ') + t)));
-    paint();
-    const o1 = window.api.on('update:progress', (p) => { prog.firstChild.style.width = Math.round(p * 100) + '%'; steps.download[0] = T('u_stDl') + ' ' + Math.round(p * 100) + '%'; paint(); });
-    const o2 = window.api.on('update:stage', (e) => {
-      if (e.s === 'download' && e.of && e.n > 1) steps.download[0] = T('u_stDl') + ' (' + T('u_attempt').replace('{n}', e.n).replace('{of}', e.of) + ')';
-      if (e.s === 'verified') { steps.download[1] = 'done'; steps.verify[1] = 'done'; steps.launch[1] = mode === 'now' || !state.boot.settings.updDownloadOnly && !state.boot.settings.updOnClose ? 'run' : 'wait'; }
-      if (e.s === 'launch') { steps.download[1] = 'done'; steps.verify[1] = 'done'; steps.launch[1] = 'run'; }
-      paint();
-    });
-    const x = await call('update:install', mode, rel?.tag); o1(); o2(); finish(x);
+    if (selfRun?.busy) return;
+    const job = selfRun = { busy: true, rel, mode, stage: { s: 'start' }, transfer: null };
+    selfPaint();
+    const o1 = window.api.on('update:progress', (p) => { if (job.stage.s !== 'download') return; job.transfer = p; selfPaint(); });
+    const o2 = window.api.on('update:stage', (e) => { job.stage = e; job.transfer = null; selfPaint(); });
+    try { job.result = mode === 'file' ? await call('update:installFile') : await call('update:install', mode, rel?.tag); }
+    catch (_) { job.result = { error: 'unknown' }; }
+    finally { o1(); o2(); job.busy = false; selfPaint(); }
   }
   async function check(auto) {
-    stat.textContent = '...'; upd.replaceChildren(); prog.hidden = true;
-    const r = await call(auto ? 'update:auto' : 'update:check');
-    if (r.skip) { stat.textContent = ''; return; }
-    if (r.error) { stat.textContent = T('updateFail') + ': ' + r.error; return; }
+    if (selfRun?.busy || checkButton.disabled) return;
+    selfRun = null; rel = null;
+    checkButton.disabled = true;
+    stat.textContent = T('uChecking'); upd.replaceChildren(); prog.hidden = true;
+    let r;
+    try { r = await call(auto ? 'update:auto' : 'update:check'); }
+    catch (_) { r = { error: T('failed') }; }
+    finally { checkButton.disabled = false; }
+    if (!stat.isConnected) return;
+    if (r?.skip) { stat.textContent = ''; return; }
+    if (!r || r.error) { stat.textContent = T('updateFail') + (r?.error ? ': ' + r.error : ''); return; }
     if (!r.newer) { stat.textContent = T('upToDate') + ' (' + r.current + ')'; return; }
     rel = r.latest;
     if (r.checksumRequired) { stat.textContent = ''; errorPanel({ error: 'checksum' }); return; }
@@ -608,7 +723,7 @@ async function settings(m) {
     h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('updates') + '  |  ' + T('version') + ' ' + state.boot.version),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: s.autoCheck, onchange: (e) => set({ autoCheck: e.target.checked }) }), T('autoCheck')),
       h('div', { class: 'row' }, h('span', {}, T('u_channel')), sel([['stable', T('u_stable')], ['pre', T('u_pre')]], s.includePre ? 'pre' : 'stable', (v) => set({ includePre: v === 'pre' }))),
-      h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { onclick: () => check(false) }, T('checkNow')), h('button', { class: 'sec', id: 'advBtn', onclick: (ev) => { state.updAdv = !state.updAdv; adv.hidden = !state.updAdv; ev.target.textContent = (state.updAdv ? '\u25BE ' : '\u25B8 ') + T('u_advanced'); } }, (state.updAdv ? '\u25BE ' : '\u25B8 ') + T('u_advanced'))), stat, prog, upd, adv),
+      h('div', { class: 'row', style: 'margin-top:10px' }, checkButton, h('button', { class: 'sec', id: 'advBtn', onclick: (ev) => { state.updAdv = !state.updAdv; adv.hidden = !state.updAdv; ev.target.textContent = (state.updAdv ? '\u25BE ' : '\u25B8 ') + T('u_advanced'); } }, (state.updAdv ? '\u25BE ' : '\u25B8 ') + T('u_advanced'))), stat, prog, upd, adv),
     h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, T('trayTitle')),
       (() => { const st = h('input', { type: 'checkbox', checked: !!s.trayStart, disabled: !s.tray });
         const kp = h('input', { type: 'checkbox', checked: !!s.tray, onchange: async (e) => { const r = await call('tray:set', { tray: e.target.checked }); if (r && r.ok) { Object.assign(state.boot.settings, r.settings); st.disabled = !r.settings.tray; st.checked = !!r.settings.trayStart; } else { e.target.checked = !e.target.checked; toast(T('failed')); } } });
@@ -620,6 +735,7 @@ async function settings(m) {
     h('div', { class: 'card' }, h('h3', {}, T('about')), h('p', {}, 'B+ Windows Tweaks ' + state.boot.version + '  |  Bplus Software'), h('p', { class: 'muted' }, T('developedBy') + ' Basem Helmy (أبو عمر)  |  basem.sadoun@gmail.com'), h('p', { class: 'muted' }, T('fatherPrayer')),
       h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'mailto:basem.sadoun@gmail.com') }, T('contactMail')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://www.facebook.com/share/1Dc1WUNHUF/') }, T('facebookPage')), h('button', { class: 'sec', onclick: () => call('open:link', 'https://youtube.com/@basem.sadoun') }, T('youtubeCh'))),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'sec', onclick: () => call('open:link', 'https://github.com/Bplus-Software') }, T('githubPage')), h('button', { class: 'sec', onclick: () => call('open:logs') }, T('openLogs')))));
+  selfPaint();
 }
 
 function bootSettings(s) {

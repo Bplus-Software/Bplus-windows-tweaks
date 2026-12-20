@@ -15,6 +15,7 @@ const legacyRegistry = require('./lib/registry');
 const tempReview = require('./lib/temp-review');
 const tune = require('./lib/tune');
 const tools = require('./lib/tools');
+const { game } = require('./lib/game');
 const pawnio = require('./lib/pawnio');
 const netdiag = require('./lib/netdiag');
 const guard = require('./lib/guard');
@@ -23,10 +24,13 @@ const fdargs = require('./lib/fdargs');
 const vscan = require('./lib/vscan');
 const crypto = require('crypto');
 const boot = require('./lib/boot');
+const bootCard = require('./lib/boot-card');
 const devinfo = require('./lib/devinfo');
 const msapps = require('./lib/msapps');
 const leftovers = require('./lib/leftovers');
 const fixes = require('./lib/fixes');
+const roadmap = require('./lib/roadmap');
+const appQueue = require('./lib/app-queue');
 
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
@@ -47,7 +51,8 @@ let lastScan = new Map();
 const canBulkClean = (i) => i.info?.status === 'found' && (i.size > 0 || i.count > 0);
 const bulkChoice = new Map();
 const manualTemp = new Set(['user_temp', 'win_temp']);
-let lastBig = [];
+let lastBig = new Map(), bigScan = null;
+const bigChoices = { drive: new Set(), folder: new Set() };
 let lastRelease = null;
 const prog = (p) => send('job:progress', p);
 const send = (ch, d) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send(ch, d); };
@@ -173,15 +178,20 @@ function recordBootTrace(phase) {
 }
 function readBootTrace() { try { return JSON.parse(fs.readFileSync(bootTraceFile(), 'utf8')); } catch (_) { return null; } }
 
-function showBootCard({ secs = null, preview = false, onShown = () => {} } = {}) {
+function showBootCard({ secs = null, mainSecs = null, postSecs = null, device = {}, preview = false, onShown = () => {} } = {}) {
   if (popWin && !popWin.isDestroyed()) return true;
   const s = readSettings();
-  const lang = s.lang === 'ar' || (s.lang !== 'en' && /^ar/i.test(app.getLocale())) ? 'ar' : 'en';
-  const wa = require('electron').screen.getPrimaryDisplay().workArea;
-  const width = Math.min(360, wa.width), height = Math.min(220, wa.height);
-  const w = popWin = new BrowserWindow({ width, height, x: wa.x + Math.min(10, wa.width - width), y: wa.y + Math.max(0, wa.height - height - 10), frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: true, hasShadow: false, show: false,
+  // Placement tracks the Windows display language, not an app language override
+  // or date/number formatting locale. Use Electron's language preferences only
+  // when Windows did not return a UI language.
+  const windowsLang = device.windowsLang || app.getPreferredSystemLanguages()[0] || app.getLocale();
+  const lang = bootCard.cardLang(s.lang, windowsLang);
+  const anchor = bootCard.position(require('electron').screen.getPrimaryDisplay(), bootCard.isArabic(windowsLang));
+  const w = popWin = new BrowserWindow({ ...anchor, frame: false, transparent: true, resizable: false, skipTaskbar: true, alwaysOnTop: true, focusable: true, hasShadow: false, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
-  const qs = new URLSearchParams({ secs: secs == null ? '' : String(secs), preview: preview ? '1' : '0', lang });
+  w.webContents.on('will-navigate', (e) => e.preventDefault());
+  w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const qs = new URLSearchParams({ secs: secs ?? '', mainSecs: mainSecs ?? '', postSecs: postSecs ?? '', cpuMHz: device.cpuMHz ?? '', ramBytes: device.ramBytes ?? '', preview: preview ? '1' : '0', lang, theme: s.theme === 'light' ? 'light' : 'dark' });
   let loaded = false, visible = false;
   const startWhenReady = () => {
     if (!loaded || !visible || w.isDestroyed()) return;
@@ -199,7 +209,8 @@ async function runBootPopup() {
   const enabled = () => win.isWin && readSettings().bootPopup;
   if (!enabled()) { app.quit(); return; }
   recordBootTrace('started');
-  const info = await boot.waitForBoot({ isEnabled: enabled, lastShown: lastShownBoot() });
+  const deviceReading = bootCard.readDevice().catch(() => ({}));
+  const info = await boot.waitForBoot({ read: () => boot.bootInfo(4000, true), isEnabled: enabled, lastShown: lastShownBoot() });
   if (!info || !enabled()) { if (enabled() && !info) recordBootTrace('alreadyShown'); app.quit(); return; }
   // Claim this sign-in across overlapping helper launches. Ignore an abandoned lock
   // after three minutes; don't record the card as seen until the window shows.
@@ -211,7 +222,9 @@ async function runBootPopup() {
   try { fs.writeFileSync(lock, '', { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') { app.quit(); return; } throw e; }
   app.once('will-quit', () => { try { fs.unlinkSync(lock); } catch (_) {} });
   if (info.identity && lastShownBoot()?.identity === info.identity) { recordBootTrace('alreadyShown'); app.quit(); return; }
-  showBootCard({ secs: info.secs, onShown: () => {
+  const device = await deviceReading;
+  if (!enabled()) { app.quit(); return; }
+  showBootCard({ ...info, device, onShown: () => {
     recordBootTrace(info.secs == null ? 'shownNoReading' : 'shownWithReading');
     if (info.identity || info.bootId) fs.writeFileSync(shownBoot(), JSON.stringify({ bootId: info.bootId, identity: info.identity }));
   } });
@@ -340,7 +353,7 @@ h('boot:set', async (on) => {
   if (result.ok) writeSettings({ ...readSettings(), bootPopup: !!on });
   return { ...result, trace: readBootTrace() };
 });
-h('boot:preview', () => POPUP ? false : showBootCard({ secs: 27, preview: true }));
+h('boot:preview', async () => POPUP ? false : showBootCard({ secs: 27, mainSecs: 18, postSecs: 9, device: { windowsLang: (await bootCard.readDevice().catch(() => ({}))).windowsLang, cpuMHz: 3200, ramBytes: 17179869184 }, preview: true }));
 ipcMain.handle('boot:open', (e) => {
   if (!popWin || popWin.isDestroyed() || popWin.webContents !== e.sender) return false;
   if (!POPUP) { showMain(); send('nav', 'startup'); return true; }
@@ -373,7 +386,13 @@ h('bad:health', (l) => tools.badHealth(l));
 h('bad:surface', (l) => tools.chkdskSurface(l, prog));
 h('ms:list', () => msapps.list());
 h('ms:edge', (ids) => msapps.applyEdge(ids, dataDir()));
-h('ms:remove', async (names) => { await system.createRestorePoint(); return msapps.removeApps(names); });
+h('ms:remove', async (names) => {
+  const chosen = [...new Set(Array.isArray(names) ? names.filter(n => msapps.APPS.some(([id]) => id === n)) : [])];
+  if (!chosen.length) return [];
+  const point = await system.createCleanupRestorePoint('appRemoval').catch(() => null);
+  if (point?.ok !== true) return { ok: false, error: 'msRpRequired' };
+  return msapps.removeApps(chosen);
+});
 h('ms:store', (family) => { if (/^[A-Za-z0-9._-]+_[a-z0-9]+$/.test(family || '')) { shell.openExternal('ms-windows-store://pdp/?PFN=' + family); return true; } return false; });
 h('ram:free', () => tools.freeRam());
 h('opt:list', () => optimize.list());
@@ -386,32 +405,132 @@ h('opt:action', (name) => (name === 'trim' ? tools.optimizeDrive(prog) : optimiz
 h('startup:list', async () => (await startup.list()).filter((e) => !boot.isPopupRunEntry(e)));
 h('startup:set', (id, en) => startup.setEnabled(id, !!en));
 h('apps:list', () => apps.list());
-h('apps:uninstall', (id) => apps.uninstall(id));
-// ---- leftovers of a removed program: scan after the uninstaller finished, remove only what the user ticks ----
-let loItems = new Map();
-h('lo:scan', async (key, name) => {
-  let meta = key ? apps.removedMeta(key) : null;
-  if (!meta && typeof name === 'string' && name.trim().length >= 3) meta = { name: name.trim(), publisher: '', installLocation: '' }; // "scan by name" for a program removed earlier
-  if (!meta) return { ok: false, reason: 'noMeta' };
-  const r = await leftovers.scan(meta, { sizeOf: (p) => { try { return fs.statSync(p).isDirectory() ? 0 : fs.statSync(p).size; } catch (e) { return 0; } } });
-  loItems = new Map((r.items || []).map((i) => [i.id, i])); return { ...r, name: meta.name };
+// Separate, explicitly staged queue. Never shell-interpret a registry command here.
+const queueLang = () => tl() === TL.ar;
+async function queueExecutable(id, original) {
+  if (!win.isWin) return null;
+  const entry = apps.queueEntry(id);
+  const cmd = appQueue.visibleCommand(entry?.cmd);
+  if (!cmd) return null;
+  if (path.win32.basename(cmd.exe).toLowerCase()==='msiexec.exe' && String(entry?.regPath||'').split('\\').at(-1).toLowerCase()!==cmd.args[1].toLowerCase()) return null;
+  try {
+    const st = await fs.promises.lstat(cmd.exe, { bigint:true });
+    const real = await fs.promises.realpath(cmd.exe);
+    if (!st.isFile() || st.isSymbolicLink() || path.win32.normalize(real).toLowerCase() !== cmd.exe.toLowerCase()) return null;
+    const idOf = `${st.dev}:${st.ino}:${st.size}:${st.birthtimeNs}:${st.mtimeNs}:${st.ctimeNs}`;
+    if (original && (original.command !== entry.cmd || original.file !== idOf)) return null;
+    return {...cmd, command:entry.cmd, file:idOf, entry};
+  } catch (_) { return null; }
+}
+const queue = appQueue.createQueue({
+  inventory:() => apps.list(), prepare:queueExecutable,
+  confirm:async (item,cmd) => {
+    const ar = queueLang();
+    const v = await dialog.showMessageBox(mainWin, { type:'warning', noLink:true, defaultId:1, cancelId:1,
+      buttons: ar ? ['فتح أداة الإزالة','إلغاء'] : ['Open uninstaller','Cancel'],
+      title: ar ? 'تأكيد فتح أداة الإزالة' : 'Confirm opening the uninstaller',
+      message: item.name, detail:[item.publisher,item.version,cmd.exe, ar ? 'ستُفتح أداة الإزالة الأصلية لهذا البرنامج فقط. لن يبدأ البرنامج التالي تلقائيًا.' : 'Only this program’s original uninstaller will open. The next program will not start automatically.'].filter(Boolean).join('\n') });
+    return v.response === 0;
+  },
+  launch:(cmd,_id,closed) => new Promise(resolve => {
+    const child = spawn(cmd.exe, cmd.args, {shell:false, windowsHide:false, stdio:'ignore'});
+    child.once('spawn',()=>{ apps.recordQueueRemoval(cmd.entry);resolve(true); });
+    child.once('error',()=>{ closed(-1);resolve(false); });
+    child.once('close',code=>closed(code));
+  }),
 });
-h('lo:clean', async (ids) => {
-  const sel = (Array.isArray(ids) ? ids : []).map((i) => loItems.get(String(i))).filter(Boolean); if (!sel.length) return { done: 0, failed: 0, results: [] };
-  prog({ text: 'Creating a restore point...', pct: 0 });
-  const rp = await system.createCleanupRestorePoint();
-  if (!rp?.ok) return { error: 'restorePointRequired', done: 0, failed: 0, results: [] };
-  const r = await leftovers.clean(sel, dataDir(), { trash: async (p) => { const extra = selfDirs(), v = shred.inspect(p, extra); if (!v.ok || !(await shred.trash(p, extra, v.id)).ok) throw Error('recycle'); } });
-  for (const x of r.results) if (x.ok) loItems.delete(x.id);
-  logLine({ t: Date.now(), leftovers: { done: r.done, failed: r.failed, restorePoint: !!(rp && rp.ok) } });
-  return { ...r, restorePoint: !!(rp && rp.ok) };
+h('apps:uninstall', (id) => queue.locked() ? { error:'rmQueueBusy' } : apps.uninstall(id));
+h('road:queue:read', () => queue.read());
+h('road:queue:start', (ids) => queue.start(ids));
+h('road:queue:advance', (id) => queue.advance(id));
+h('road:queue:verify', (id) => queue.verify(id));
+h('road:queue:stop', () => queue.stop());
+h('road:queue:clear', () => queue.clear());
+// ---- leftovers of a removed program: each review owns its exact scanned items ----
+const loScans = new Map();
+let loCleaning = false;
+function sameLoName(a, b) { return String(a).trim().toLowerCase() === String(b).trim().toLowerCase(); }
+async function confirmLoRemoved(meta) {
+  const current = await apps.list();
+  if (!Array.isArray(current)) return 'appsReadFailed';
+  return current.some((app) => sameLoName(app.name, meta.name)) ? 'loStillInstalled' : null;
+}
+h('lo:scan', async (key, name) => {
+  const tracked = typeof key === 'string' && !!key;
+  const meta = tracked ? apps.removedMeta(key) : typeof name === 'string' && name.trim().length >= 3 ? { name: name.trim(), publisher: '', installLocation: '' } : null;
+  if (!meta) return { ok: false, reason: 'noMeta' };
+  if (tracked) { const error = await confirmLoRemoved(meta); if (error) return { error }; }
+  const r = await leftovers.scan(meta, { sizeOf: (p) => { try { return fs.statSync(p).isDirectory() ? 0 : fs.statSync(p).size; } catch (e) { return 0; } } });
+  if (!r.ok || !r.items.length) return { ...r, name: meta.name };
+  const token = crypto.randomUUID();
+  for (const [id, scan] of loScans) if (scan.expires <= Date.now()) loScans.delete(id);
+  while (loScans.size >= 20) loScans.delete(loScans.keys().next().value);
+  loScans.set(token, { meta, tracked, expires: Date.now() + 15 * 60000, items: new Map(r.items.map((i) => [i.id, i])) });
+  return { ...r, token, name: meta.name };
+});
+h('lo:clean', async (token, ids) => {
+  if (loCleaning) return { error: 'twBusy' };
+  const scan = typeof token === 'string' && loScans.get(token);
+  if (!scan || scan.expires <= Date.now() || !Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length || ids.some((id) => !scan.items.has(id))) return { error: 'loRescan' };
+  const sel = ids.map((id) => scan.items.get(id));
+  loCleaning = true;
+  try {
+    if (scan.tracked) { const error = await confirmLoRemoved(scan.meta); if (error) return { error }; }
+    prog({ text: 'Creating a restore point...', pct: 0 });
+    const rp = await system.createCleanupRestorePoint();
+    if (!rp?.ok) return { error: 'restorePointRequired', done: 0, failed: 0, results: [] };
+    if (scan.tracked) { const error = await confirmLoRemoved(scan.meta); if (error) return { error }; }
+    loScans.delete(token);
+    const r = await leftovers.clean(sel, dataDir(), { trash: async (p) => { const extra = selfDirs(), v = shred.inspect(p, extra); if (!v.ok || !(await shred.trash(p, extra, v.id)).ok) throw Error('recycle'); } });
+    logLine({ t: Date.now(), leftovers: { done: r.done, failed: r.failed, restorePoint: true } });
+    return { ...r, restorePoint: true };
+  } finally { loCleaning = false; }
 });
 h('lo:undo', (ts) => leftovers.undo(dataDir(), ts || leftovers.lastBackup(dataDir())));
 h('lo:bin', () => { try { spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref(); return true; } catch (e) { return false; } });
 
-h('disk:big', async (minMB) => { const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100))); lastBig = r.files.map((f) => f.path); return { files: r.files, total: r.total, info: r.info }; });
-h('disk:reveal', (p) => { if (lastBig.includes(p)) { shell.showItemInFolder(p); return true; } return false; });
-h('disk:trash', async (p) => { if (!lastBig.includes(p)) return false; try { await shell.trashItem(p); } catch (_) { return false; } lastBig = lastBig.filter((x) => x !== p); return true; });
+h('disk:bigDrives', async () => {
+  const r = await tune.volumes();
+  bigChoices.drive = new Set((r.items || []).map(({ root }) => root));
+  return r;
+});
+h('disk:bigPick', async () => {
+  const r = await dialog.showOpenDialog(mainWin, { properties: ['openDirectory'] });
+  const p = r.filePaths?.[0];
+  if (r.canceled || typeof p !== 'string' || !path.isAbsolute(p)) return null;
+  bigChoices.folder.clear(); bigChoices.folder.add(p); return p;
+});
+h('disk:big', async (minMB, scope) => {
+  if (bigScan) return { error: 'twBusy' };
+  lastBig = new Map();
+  const where = scope?.where ?? 'common';
+  if (where !== 'common' && (!Object.hasOwn(bigChoices, where) || !bigChoices[where].has(scope.path))) return { error: 'bigInvalidScope' };
+  const job = bigScan = { cancelled: false };
+  try {
+    const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100)), 100, process.env, {
+      roots: where === 'common' ? undefined : [scope.path],
+      cancelled: () => job.cancelled,
+      onProgress: (p) => send('disk:bigProgress', p)
+    });
+    const common = cleaner.allowedRoots([{ roots: cleaner.bigCommonRoots() }]);
+    const files = r.files.map(({ identity, ...f }) => {
+      // Expanding the scan doesn't expand removal. Outside the existing personal folders, results are read-only.
+      const canTrash = !r.stopped && cleaner.isInside(f.path, common) && shred.check(f.path, selfDirs()).ok;
+      lastBig.set(f.path, { identity, canTrash });
+      return { ...f, canTrash };
+    });
+    return { files, roots: r.roots, total: r.total, stopped: r.stopped, info: r.info };
+  } finally { bigScan = null; }
+});
+h('disk:bigStop', () => { if (!bigScan) return false; bigScan.cancelled = true; return true; });
+h('disk:reveal', (p) => { if (!lastBig.has(p)) return false; shell.showItemInFolder(p); return true; });
+h('disk:trash', async (p) => {
+  const f = lastBig.get(p);
+  if (bigScan || !f?.canTrash) return false;
+  // The shell action may take time. Consume this authorization so double clicks cannot trash twice.
+  lastBig.delete(p);
+  return (await shred.trash(p, selfDirs(), f.identity)).ok;
+});
 
 h('shred:pick', async () => {
   const r = await dialog.showOpenDialog(mainWin, { properties: ['openFile', 'multiSelections'] });
@@ -433,7 +552,7 @@ h('score', async () => {
 
 // ---- updates: check (manual or by frequency), download with retries, install now / download only / install when the app closes ----
 const UPD_DIR = () => path.join(app.getPath('temp'), 'bplus-wt-update');
-let updCandidate = null, updPending = false, updStarted = false, updFetching = false;
+let updCandidate = null, updPending = false, updStarted = false, updFetching = false, updLaunching = false;
 const relView = (r) => r && { tag: r.tag, notes: r.notes, prerelease: r.prerelease, page: r.page };
 async function doCheck(auto) {
   const s = readSettings();
@@ -452,14 +571,23 @@ h('update:install', async (mode, expectedTag) => {
   if (release.prerelease && !readSettings().includePre) return { error: 'noRelease' };
   if (expectedTag !== release.tag) return { error: 'noRelease' };
   if (!updater.validSha(release.sha256)) return { error: 'checksum' };
-  if (updFetching) return { error: 'download' };
+  if (updFetching || updLaunching || updStarted) return { error: 'busy' };
   updCandidate = null; updPending = false; updFetching = true;
   const s = readSettings(); const how = mode === 'now' ? 'now' : s.updDownloadOnly ? 'download' : s.updOnClose ? 'close' : 'now';
   const stage = (o) => send('update:stage', o);
   let file;
   try {
-    stage({ s: 'download', n: 1 });
-    file = await updater.download(release, UPD_DIR(), (p) => send('update:progress', p), { onTry: (i, n, last) => stage({ s: 'download', n: i, of: n, last: last ? String(last.message || last) : '' }) });
+    let lastPulse = 0;
+    file = await updater.download(release, UPD_DIR(), undefined, {
+      onTry: (i, n) => { lastPulse = 0; stage({ s: 'download', n: i, of: n }); },
+      onRetry: (i, n) => stage({ s: 'retry', n: i, of: n }),
+      onCacheCheck: () => stage({ s: 'cache' }),
+      onVerify: () => stage({ s: 'verify' }),
+      onTransfer: ({ got, total }) => {
+        const now = Date.now();
+        if (now - lastPulse >= 125 || (total && got === total)) { lastPulse = now; send('update:progress', { got, total }); }
+      }
+    });
   } catch (e) { logLine({ t: Date.now(), update: { tag: release.tag, stage: 'download', error: String(e.message || e) } }); return { error: e.code === 'checksum' ? 'checksum' : 'download', detail: String(e.message || e), dir: UPD_DIR() }; }
   finally { updFetching = false; }
   const candidate = updCandidate = { file, tag: release.tag, sha256: release.sha256, prerelease: release.prerelease }; stage({ s: 'verified' });
@@ -468,14 +596,18 @@ h('update:install', async (mode, expectedTag) => {
   return launchUpdate(candidate);
 });
 async function launchUpdate(candidate) {
-  const { file, tag } = candidate;
-  send('update:stage', { s: 'launch' });
-  const r = await updater.installVerified(candidate, { openPath: (f) => shell.openPath(f) });
-  logLine({ t: Date.now(), update: { tag, file, ok: r.ok, via: r.via, reason: r.reason, detail: r.detail, rounds: r.rounds } });
-  if (!r.ok) { if (!['cancelled','checksum'].includes(r.reason)) shell.showItemInFolder(file); return { error: r.reason, detail: r.detail || '', dir: path.dirname(file) }; }
-  updStarted = true;
-  if (r.via !== 'open') setTimeout(() => app.quit(), 1500); // when it was opened by hand the installer closes the app itself
-  return { ok: true, via: r.via };
+  if (updFetching || updLaunching || updStarted) return { error: 'busy' };
+  updLaunching = true;
+  try {
+    const { file, tag } = candidate;
+    send('update:stage', { s: 'verifyLaunch' });
+    const r = await updater.installVerified(candidate, { openPath: (f) => shell.openPath(f), onVerified: () => send('update:stage', { s: 'launch' }) });
+    logLine({ t: Date.now(), update: { tag, file, ok: r.ok, via: r.via, reason: r.reason, detail: r.detail, rounds: r.rounds } });
+    if (!r.ok) { if (!['cancelled','checksum'].includes(r.reason)) shell.showItemInFolder(file); return { error: r.reason, detail: r.detail || '', dir: path.dirname(file) }; }
+    updStarted = true;
+    if (r.via !== 'open') setTimeout(() => app.quit(), 1500); // when it was opened by hand the installer closes the app itself
+    return { ok: true, via: r.via };
+  } finally { updLaunching = false; }
 }
 h('update:installFile', async () => { if (!updCandidate) return { error: 'noFile' }; if (updCandidate.prerelease && !readSettings().includePre) return { error: 'noRelease' }; updPending = false; return launchUpdate(updCandidate); }); // retry, or install what "download only" saved
 h('update:cancelOnClose', () => { updPending = false; return true; });
@@ -572,11 +704,17 @@ h('svc:list', (force) => cached('svc', () => tools.servicesList(), !!force));
 h('svc:set', async (n, mode) => { const r = await tools.serviceSet(dataDir(), String(n), String(mode)); cache.delete('svc'); return r; });
 h('task:list', (force) => cached('task', () => tools.tasksList(), !!force));
 h('task:disable', async (p, n) => { const r = await tools.taskDisable(dataDir(), p, n); if (r.ok) cache.delete('task'); return r; });
-h('game:apps', async () => ({ apps: await tools.gameApps(), active: tools.gameActive() }));
-h('game:start', (ids, power) => tools.gameStart(dataDir(), (ids || []).map(Number), !!power, prog));
-h('game:stop', () => tools.gameStop());
+h('game:apps', () => game.list());
+h('game:start', (ids, power) => game.start(dataDir(), ids, power === true, prog));
+h('game:stop', () => game.stop(dataDir()));
 h('sw:list', () => tools.wingetList());
-h('sw:upgrade', (id) => tools.wingetUpgrade(String(id), prog));
+let swUpdating = false;
+h('sw:upgrade', async (id) => {
+  if (swUpdating) return { ok: false, status: 'busy' };
+  swUpdating = true;
+  try { return await tools.wingetUpgrade(String(id), (p) => send('sw:progress', p)); }
+  finally { swUpdating = false; }
+});
 h('ctx:list', (force) => cached('ctx', () => tools.ctxList(), !!force));
 h('ctx:set', async (c, b) => { const r = await tools.ctxSet(dataDir(), String(c), !!b); if (r.ok) cache.delete('ctx'); return r; });
 h('health:list', (force) => cached('health2', async () => { const r = await tune.driveHealth(); if (r.error) setImmediate(() => cache.delete('health2')); return r; }, !!force));
@@ -686,7 +824,7 @@ h('map:pick', async () => {
   mapChoices.add(picked); return picked;
 });
 h('map:scan', async (dir) => {
-  if (mapBusy) return { error: 'twBusy' };
+  if (mapBusy || compareBusy) return { error: 'twBusy' };
   if (!mapChoices.has(dir) && !mapResults.has(dir)) return { error: 'twMapReadFailed' };
   mapBusy = true;
   try {
@@ -697,8 +835,98 @@ h('map:scan', async (dir) => {
 });
 h('map:reveal', async (p) => (mapResults.has(p) && (await shell.openPath(p)) === ''));
 
-h('wipe:start', (l) => tools.wipeStart(String(l), (code) => send('wipe:done', code)));
-h('wipe:stop', () => tools.wipeStop());
+// Roadmap: telemetry remains local; no timers here. One process sample at a time
+// and only while a visible main window requests it.
+h('road:reliability', days => roadmap.reliability(days));
+h('road:boot', () => roadmap.bootHistory());
+let roadProcess = null;
+h('road:processes', async () => {
+  if (!mainWin || !mainWin.isVisible() || mainWin.isMinimized()) return {error:'rmUnavailable'};
+  if (!roadProcess) roadProcess = roadmap.processes().finally(() => { roadProcess = null; });
+  return roadProcess;
+});
+h('road:battery', () => roadmap.battery());
+function openWinTool(exe,args) {
+  if (!win.isWin) return false;
+  const root = process.env.SystemRoot;
+  if (!root || !/^[A-Z]:\\/i.test(root)) return false;
+  return new Promise(resolve => {
+    const p = spawn(path.win32.join(root,'System32',exe),args,{detached:true,stdio:'ignore',shell:false});
+    p.once('error',()=>resolve(false));p.once('spawn',()=>{p.unref();resolve(true);});
+  });
+}
+h('road:openTool', (tool) => {
+  if (tool==='reliability') return openWinTool('perfmon.exe',['/rel']);
+  if (tool==='task') return openWinTool('Taskmgr.exe',[]);
+  if (tool==='disk') return openWinTool('resmon.exe',[]);
+  return false;
+});
+let oldBatteryFolder = null, batteryReportBusy = false;
+h('road:batteryReport', async () => {
+  if (!win.isWin || batteryReportBusy) return false;
+  batteryReportBusy = true; let keep = false, folder;
+  try {
+    const read = await roadmap.battery(); if (read?.present !== true) return false;
+    folder = await fs.promises.mkdtemp(path.join(app.getPath('temp'),'bplus-battery-'));
+    const file = path.join(folder,'Battery-report.html');
+    const root=process.env.SystemRoot;
+    if(!root||!path.win32.isAbsolute(root))return false;
+    const r = await win.run(path.win32.join(root,'System32','powercfg.exe'),['/batteryreport','/output',file],{timeout:18000});
+    if (!r.ok) return false;
+    const stat = await fs.promises.lstat(file);
+    if (!stat.isFile() || stat.size < 100) return false;
+    if (await shell.openPath(file) !== '') return false;
+    keep = true;
+    if (oldBatteryFolder) await fs.promises.rm(oldBatteryFolder,{recursive:true,force:true}).catch(()=>{});
+    oldBatteryFolder = folder;
+    return true;
+  } finally {
+    if (!keep && folder) await fs.promises.rm(folder,{recursive:true,force:true}).catch(()=>{});
+    batteryReportBusy = false;
+  }
+});
+let compareBusy=false;
+function fromCompare(a,b,ext=null) {
+  const result=roadmap.readSnapshots(dataDir());
+  if (result.error) return result;
+  return roadmap.compare(result.items.find(x=>x.id===a),result.items.find(x=>x.id===b),ext);
+}
+h('road:space:list', root => {
+  if (!mapChoices.has(root) && !mapResults.has(root)) return {error:'rmUnavailable'};
+  const r=roadmap.readSnapshots(dataDir());
+  if (r.error) return r;
+  return {items:r.items.filter(x=>roadmap.keyOf(x.root)===roadmap.keyOf(root)).map(roadmap.summary).sort((a,b)=>b.at-a.at)};
+});
+h('road:space:save', async root => {
+  if (compareBusy || mapBusy || (!mapChoices.has(root) && !mapResults.has(root))) return {error:'rmUnavailable'};
+  compareBusy=true;
+  try {
+    const r=roadmap.readSnapshots(dataDir()); if(r.error)return r;
+    if(r.items.length>=15)return {error:'rmStorageLimit'};
+    const snap=await roadmap.scanSpaceRecord(root);if (snap.error)return snap;
+    if(!roadmap.writeSnapshots(dataDir(),[snap,...r.items]))return {error:'rmStorageLimit'};
+    return {item:roadmap.summary(snap)};
+  } finally {compareBusy=false;}
+});
+h('road:space:drop', async id => {
+  if (compareBusy) return {error:'rmUnavailable'};
+  const r=roadmap.readSnapshots(dataDir());
+  if(r.error||!r.items.some(x=>x.id===id))return {error:'rmUnavailable'};
+  return roadmap.writeSnapshots(dataDir(),r.items.filter(x=>x.id!==id))?{ok:true}:{error:'rmUnavailable'};
+});
+h('road:space:compare', (a,b,ext) => fromCompare(a,b,ext));
+h('road:space:export', async (a,b,ext) => {
+  const report=fromCompare(a,b,ext);if(report.error)return report;
+  const title=tl()===TL.ar?'حفظ تقرير مقارنة المساحة':'Save the space comparison';
+  const p=await dialog.showSaveDialog(mainWin,{title,defaultPath:'Bplus-space-comparison.json',filters:[{name:'JSON',extensions:['json']}]});
+  if(p.canceled||!p.filePath)return {canceled:true};
+  try { await fs.promises.writeFile(p.filePath,JSON.stringify({version:1,unit:'logical bytes',...report,extension:ext},null,2),{flag:'wx'}); return {ok:true}; }
+  catch (_) { return {error:'rmExportFailed'}; }
+});
+
+
+h('wipe:start', (l) => tools.wipeStart(String(l), (state) => send('wipe:state', state)));
+h('wipe:stop', (id) => tools.wipeStop(id));
 h('wipe:running', () => tools.wipeRunning());
 
 // ---- duplicates: show groups of identical files, the user picks which copies to move to the Recycle Bin ----

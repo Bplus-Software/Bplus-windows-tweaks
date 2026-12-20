@@ -49,7 +49,7 @@ async function spaceReview(m) {
   const reread = twButton(T('refresh'), () => { if (stack.length) open(stack.at(-1), 'refresh'); });
   function toolbar() {
     rootSelect.disabled = busy || roots.length === 0; pick.disabled = busy; back.disabled = busy || stack.length < 2; reread.disabled = busy || !stack.length;
-    toolsRow.replaceChildren(h('div', { class: 'row' }, rootSelect, pick, stack.length > 1 ? back : null, stack.length ? reread : null), twTabs([['map', tw('MapView')], ['list', tw('MapList')]], (s) => { mode = s; toolbar(); if (!busy && data) draw(); }, mode));
+    toolsRow.replaceChildren(h('div', { class: 'row' }, rootSelect, pick, stack.length > 1 ? back : null, stack.length ? reread : null), twTabs([['map', tw('MapView')], ['list', tw('MapList')], ['compare', rm('Space')]], (s) => { if(s===mode)return; mode = s; toolbar(); if (!busy) draw(); }, mode));
   }
   async function open(p, how) {
     if (!p || busy) return;
@@ -63,6 +63,8 @@ async function spaceReview(m) {
     toolbar(); draw();
   }
   function draw() {
+    if (mode === 'compare') { void rmSpacePane(out, data?.dir); return; }
+    if (!data) { out.replaceChildren(rmStatus(rm('SpacePick'))); return; }
     const bar = h('div', {});
     const details = () => {
       if (!selected) { bar.replaceChildren(); return; }
@@ -96,11 +98,11 @@ async function startupReview(m, commonStartup) {
   const tabs = h('div', { class: 'row tw-between' }), content = h('div', { class: 'tw-stack' });
   const common = h('div', {});
   const refresh = twButton(T('refresh'), () => advanced(true));
-  function tabsDraw() { tabs.replaceChildren(twTabs([['common', tw('StartCommon')], ['advanced', tw('Advanced')]], switchTab, mode), mode === 'advanced' ? refresh : null); refresh.disabled = busy; }
+  function tabsDraw() { tabs.replaceChildren(twTabs([['common', tw('StartCommon')], ['history', rm('BootHistory')], ['advanced', tw('Advanced')]], switchTab, mode), mode === 'advanced' ? refresh : null); refresh.disabled = busy; }
   async function switchTab(x) {
     if (x === mode) return;
     mode = x; tabsDraw();
-    if (mode === 'common') content.replaceChildren(common); else await advanced(false);
+    if (mode === 'common') content.replaceChildren(common); else if (mode === 'history') { const pane = h('section', {}); content.replaceChildren(pane); await rmBootPane(pane); } else await advanced(false);
   }
   function draw() {
     if (mode !== 'advanced') return;

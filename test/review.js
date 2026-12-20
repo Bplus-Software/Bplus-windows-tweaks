@@ -16,9 +16,10 @@ const updater=require('../lib/updater'), system=require('../lib/system'), win=re
   fs.appendFileSync(a,'changed');assert.equal((await updater.installVerified({file:a,sha256:sha},deps)).reason,'checksum');assert.equal(launches,1);
   await assert.rejects(updater.download({name:'test.exe'},dir,()=>{},{fetchFn:async()=>{throw Error('unexpected fetch');}}),/Missing SHA/);
   const source=fs.readFileSync(require.resolve('../main'),'utf8');
-  const scope=vm.createContext({h:(_,fn)=>{scope.handler=fn;},loItems:new Map([['a',{}]]),prog:()=>{},system:{createCleanupRestorePoint:async()=>({ok:false})},leftovers:{clean:()=>{throw Error('Must not call cleaner');}}});
+  const scope=vm.createContext({h:(_,fn)=>{scope.handler=fn;},loScans:new Map([['scan-a',{expires:Date.now()+10000,items:new Map([['a',{}]])}],['scan-b',{expires:Date.now()+10000,items:new Map([['b',{}]])}]]),loCleaning:false,prog:()=>{},system:{createCleanupRestorePoint:async()=>({ok:false})},leftovers:{clean:()=>{throw Error('Must not call cleaner');}}});
   vm.runInContext(source.slice(source.indexOf("h('lo:clean'"),source.indexOf("h('lo:undo'")),scope);
-  const stopped=await scope.handler(['a']);assert.equal(stopped.error,'restorePointRequired');assert.equal(stopped.done,0);
+  assert.equal((await scope.handler('scan-b',['a'])).error,'loRescan');
+  const stopped=await scope.handler('scan-a',['a']);assert.equal(stopped.error,'restorePointRequired');assert.equal(stopped.done,0);
   const orig=win.ps;try{win.ps=async()=>({ok:true,out:'RP_OK unrelated'});assert.equal((await system.createCleanupRestorePoint()).ok,false);win.ps=async(code)=>{assert.match(code,/Description -ceq \$name/);return {ok:true,out:'RP_OK\n'};};assert.equal((await system.createCleanupRestorePoint()).ok,true);}finally{win.ps=orig;}
   // An interrupted transfer must reject and remove its private partial file. A second try can finish.
   const dl = path.join(dir, 'retry'); let attempts = 0;

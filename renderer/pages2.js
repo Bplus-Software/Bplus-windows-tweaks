@@ -2,7 +2,7 @@
 // Pages added in 0.2.0: registry, duplicates, services, tasks, game mode, software updates, context menu, disk health, network, disk map.
 // Shows what a long task is doing right now: title, current step text, progress bar (or moving bar when unknown), elapsed time.
 let jobActive = false, jobHideTimer;
-async function runJob(title, fn) {
+async function runJob(title, fn, finalView) {
   const report = (pr) => { if (pr.text) txt.textContent = M(pr.text) + (pr.pct != null ? '  ' + Math.round(pr.pct * 100) + '%' : ''); if (pr.pct != null) { bar.classList.remove('ind'); bar.firstChild.style.width = Math.round(pr.pct * 100) + '%'; } };
   if (jobActive) { toast(T('jobBusy')); return null; }
   jobActive = true; clearTimeout(jobHideTimer);
@@ -16,7 +16,9 @@ async function runJob(title, fn) {
   catch (_) { r = { error: T('failed') }; }
   finally { clearInterval(iv); off(); jobActive = false; }
   const fail = !r || r === false || r.error || r.ok === false;
-  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: fail ? 'wr' : 'ok' }, (fail ? T('failed') + ': ' : '\u2713 ') + title + '  (' + tm.textContent + ')')));
+  const final = finalView?.(r);
+  const label = typeof final === 'object' && final ? final.label : final;
+  el.replaceChildren(h('div', { class: 'row' }, h('b', { class: final?.tone || (fail ? 'wr' : 'ok') }, (label ?? ((fail ? T('failed') + ': ' : '\u2713 ') + title)) + '  (' + tm.textContent + ')')));
   jobHideTimer = setTimeout(() => { if (!jobActive) el.hidden = true; }, 6000);
   return r;
 }
@@ -107,24 +109,29 @@ async function servicesPage(m) {
   const status = h('div', {}); m.insertBefore(status, out);
   function showResult(s, r, wasOff) {
     if (!r) { status.replaceChildren(); return; }
-    const bad = (r.steps || []).filter((x) => !x.ok).map((x) => T('pb_s_' + x.k).replace('{n}', x.p && x.p.n || s.name).replace('{t}', x.p && x.p.t || '') + (x.detail ? ' (' + x.detail + ')' : ''));
+    const badKeys = new Set(['svcStop', 'svcStart', 'svcAuto', 'svcOff', 'svcRollbackType']);
+    const bad = (r.steps || []).filter(x => !x.ok).map(x => h('span', { class: 'wr', style: 'white-space:normal' }, '\u2717 ' + T((badKeys.has(x.k) ? 'pb_b_' : 'pb_s_') + x.k).replace('{n}', x.p?.n || s.name), x.detail ? h('bdi', {}, ' (' + x.detail + ')') : null));
+    const undo = () => h('button', { class: 'sec', onclick: async () => { const u = await call('svc:set', s.name, 'manual'); if (u?.type) { s.mode = u.type === 'demand' ? 'manual' : u.type; s.state = u.state || s.state; } showResult(s, u, true); draw(); } }, T('sv_undo'));
+    const type = (mode) => ['auto','demand','delayed-auto','disabled'].includes(mode) ? T('pb_type_' + mode) : mode;
+    const runtime = (state) => ['Running','Stopped','Paused','StartPending','StopPending'].includes(state) ? T('svc_runtime_' + state) : state || T('pb_unknown');
+    const stateLine = T('sv_state').replace('{t}', type(r.type)).replace('{s}', runtime(r.state));
     const rows = [];
     if (r.ok) {
       rows.push(h('b', { class: 'ok' }, '\u2713 ' + T(wasOff ? 'sv_okOn' : 'sv_okOff').replace('{n}', s.display)));
-      if (r.type) rows.push(h('span', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate' }, T('sv_state').replace('{t}', r.type).replace('{s}', r.state || '')));
+      if (r.type) rows.push(h('span', { class: 'muted' }, stateLine));
       const acts = [];
-      if (!wasOff && r.canUndo) acts.push(h('button', { class: 'sec', onclick: async () => { const u = await call('svc:set', s.name, 'manual'); if (u && u.type) { s.mode = u.type === 'demand' ? 'manual' : u.type; s.state = u.state || s.state; } showResult(s, u, true); draw(); } }, T('sv_undo')));
+      if (!wasOff && r.canUndo) acts.push(undo());
       acts.push(h('button', { class: 'sec', onclick: () => status.replaceChildren() }, T('sv_close')));
       rows.push(h('div', { class: 'row' }, ...acts));
     } else {
       rows.push(h('b', { class: 'wr' }, '\u2717 ' + T('sv_failTitle') + ': ' + s.display));
-      if (r.error) rows.push(h('span', { class: 'wr', style: 'direction:ltr;unicode-bidi:isolate;white-space:normal' }, r.error));
-      for (const b of bad) rows.push(h('span', { class: 'wr', style: 'white-space:normal' }, '\u2717 ' + b));
-      if (r.type) rows.push(h('span', { class: 'muted', style: 'direction:ltr;unicode-bidi:isolate' }, T('sv_state').replace('{t}', r.type).replace('{s}', r.state || '')));
+      if (!bad.length && r.error) rows.push(h('span', { class: 'wr' }, h('bdi', {}, r.error)));
+      rows.push(...bad);
+      if (r.type) rows.push(h('span', { class: 'muted' }, stateLine));
       if (r.canUndo === undefined && !r.error) rows.push(h('span', { class: 'muted' }, T('needsAdmin')));
-      rows.push(h('div', { class: 'row' }, h('button', { class: 'sec', onclick: () => status.replaceChildren() }, T('sv_close'))));
+      rows.push(h('div', { class: 'row' }, r.canUndo ? undo() : null, h('button', { class: 'sec', onclick: () => status.replaceChildren() }, T('sv_close'))));
     }
-    status.replaceChildren(h('div', { class: 'card', style: 'margin:8px 0;display:grid;gap:6px' }, ...rows));
+    status.replaceChildren(h('div', { class: 'card service-outcome', style: 'margin:8px 0;display:grid;gap:6px', role: 'status' }, ...rows));
   }
   async function turnOff(s) {
     const r = await call('svc:set', s.name, 'disabled');
@@ -180,38 +187,137 @@ async function tasksPage(m) {
 // ---------- Game mode ----------
 async function gamePage(m) {
   head(m, 'game');
-  m.append(h('p', { class: 'muted' }, T('gameNoRam')));
+  m.append(h('p', { class: 'muted' }, T('gameSave')));
   const out = h('div', { class: 'list' }, loading()); m.append(out);
-  const r = await call('game:apps');
-  if (!r || r.error) { out.replaceChildren(errBox(r)); return; }
-  const sel = {}; let power = true;
-  function draw() {
-    if (r.active) { out.replaceChildren(h('div', { class: 'card' }, h('h3', {}, T('gameOn')), h('button', { onclick: async () => { const x = await call('game:stop'); toast(x && x.ok === false && !x.none ? T('failed') + ' (' + T('gamePower') + ')' : T('gameRestored') + ': ' + ((x && x.reopened) || 0), x && x.ok === false ? 9000 : undefined); go('game'); } }, T('gameStop')))); return; }
-    out.replaceChildren(...[...r.apps.map((a) => item(a.title, a.name + '  |  ' + a.mb + ' MB', h('input', { type: 'checkbox', checked: !!sel[a.id], onchange: (e) => (sel[a.id] = e.target.checked) }))),
-      r.apps.length ? null : h('p', { class: 'muted' }, T('none')),
-      h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: true, onchange: (e) => (power = e.target.checked) }), T('gamePower')),
-      h('div', { class: 'row' }, h('button', { onclick: async () => {
-        const ids = r.apps.filter((a) => sel[a.id]).map((a) => a.id);
-        if (!(await confirmBox(T('gameConfirm') + ' (' + ids.length + ')', [T('gameSave')], T('gameStart')))) return;
-        const x = await runJob(T('gameStart'), () => call('game:start', ids, power)); if (!x) return; toast(x.error || (T('gameStarted') + ': ' + x.closed + '/' + x.asked), 8000); go('game');
-      } }, T('gameStart')))].filter(Boolean));
+  let r, power = false, working = false;
+  const selected = new Set();
+  async function load() { r = await call('game:apps'); draw(); }
+  const meters = (text, n, total) => T(text).replace('{n}', n).replace('{total}', total);
+  function results() {
+    const x = r?.last;
+    if (!x) return null;
+    const start = x.phase === 'start';
+    const summary = start ? meters('gameCloseCount', x.closed, x.asked) : meters('gameLaunchCount', x.launched, x.asked);
+    const powerText = x.powerStatus !== 'notRequested' ? T('gamePower_' + x.powerStatus) : '';
+    return h('div', { class: 'card game-outcome', role: 'status' }, h('h3', {}, T('gameResult')), h('b', { class: x.ok ? 'ok' : 'wr' }, summary),
+      ...x.items.map(a => h('div', { class: 'game-step' }, h('bdi', {}, a.name), h('span', { class: ['closed','launched'].includes(a.state) ? 'ok' : 'wr' }, T('gameApp_' + a.state)))),
+      powerText ? h('span', { class: ['notRead','backupFailed','notApplied','unverified','restoreUnverified'].includes(x.powerStatus) ? 'wr' : 'muted' }, powerText) : null);
   }
-  draw();
+  function draw() {
+    if (!r || r.error) { out.replaceChildren(h('p', { class: 'wr' }, T('gameReadFailed'))); return; }
+    if (r.active) {
+      const stopping = r.last?.phase === 'stop';
+      out.replaceChildren(h('div', { class: 'card' }, h('h3', {}, T(stopping ? 'gameIncompleteStop' : 'gameOn')),
+        h('p', { class: 'muted' }, T('gameKeepOpen')),
+        h('button', { disabled: working || r.busy, onclick: async () => {
+          if (working || r.busy) return;
+          working = true; draw();
+          try { await runJob(T('gameStop'), () => call('game:stop'), x => x?.phase === 'stop' && !x.ok ? T('gameIncompleteStop') : null); } finally { working = false; await load(); }
+        } }, T(stopping ? 'gameRetryStop' : 'gameStop'))), results()); return;
+    }
+    const startBtn = h('button', { disabled: working || r.busy || (!selected.size && !power), onclick: async () => {
+      if (working || r.busy || (!selected.size && !power)) return;
+      const ids = [...selected], changePower = power;
+      working = true; draw();
+      let confirmed = false;
+      try {
+        if (!(await confirmBox(T(ids.length ? 'gameConfirm' : 'gameConfirmPower'), [T('gameSave'), changePower ? T('gamePower') : null].filter(Boolean), T('gameStart')))) return;
+        confirmed = true;
+        await runJob(T('gameStart'), () => call('game:start', ids, changePower), x => x?.phase === 'start' && !x.ok && (x.closed > 0 || ['applied','unverified'].includes(x.powerStatus)) ? T('gamePartialStart') : null);
+        selected.clear(); power = false;
+      } finally { working = false; if (confirmed) await load(); else draw(); }
+    } }, T('gameStart'));
+    const update = () => { startBtn.disabled = working || r.busy || (!selected.size && !power); };
+    out.replaceChildren(results(), r.readFailed ? h('p', { class: 'wr' }, T('gameReadFailed')) : !r.apps.length ? h('p', { class: 'muted' }, T('gameEmpty')) : null,
+      ...r.apps.map(a => item(a.title, a.name + '  |  ' + a.mb + ' MB', h('input', { type: 'checkbox', 'aria-label': a.title, disabled: working || r.busy, checked: selected.has(a.id), onchange: e => { if (e.target.checked) selected.add(a.id); else selected.delete(a.id); update(); } }))),
+      h('label', { class: 'row' }, h('input', { type: 'checkbox', disabled: working || r.busy, checked: power, onchange: e => { power = e.target.checked; update(); } }), T('gamePower')),
+      h('div', { class: 'row' }, startBtn, refreshBtn(async () => { selected.clear(); await load(); })));
+  }
+  await load();
 }
 
 // ---------- Software updates ----------
+let swRun = null, swPaint = () => {}, swReload = () => {};
 async function swupdatePage(m) {
   head(m, 'swupdate');
-  const out = h('div', { class: 'list' }, loading()); m.append(out);
-  const r = await call('sw:list');
-  if (!r || r.error) { out.replaceChildren(errBox(r)); return; }
-  if (r.missing) { out.replaceChildren(h('p', { class: 'wr' }, T('swNoWinget'))); return; }
-  if (!r.items.length) { out.replaceChildren(h('p', { class: 'ok' }, T('swNone'))); return; }
-  out.replaceChildren(...r.items.map((u) => { const b = h('button', { onclick: async () => {
-    if (!(await confirmBox(T('swConfirm') + ' ' + u.name + ' ' + u.version + ' > ' + u.available + '?', [], T('swUpdate')))) return;
-    b.disabled = true; const x = await runJob(T('swUpdate') + ' ' + u.name, () => call('sw:upgrade', u.id)); if (!x) { b.disabled = false; return; }
-    toast(x.ok ? T('swDone') : (T('failed') + ': ' + (x.msg || '')), 9000); if (x.ok) b.closest('.item').remove(); else { b.disabled = false; b.textContent = T('swUpdate'); }
-  } }, T('swUpdate')); return item(u.name, u.id + '  |  ' + u.version + '  >  ' + u.available, b); }));
+  const status = h('div', { class: 'card measured-task', role: 'status', hidden: true });
+  const phase = h('p', {}), meter = h('progress', { hidden: true, max: 100, 'aria-label': T('swProgress') });
+  const detail = h('p', { class: 'muted measured-technical' });
+  status.append(h('b', {}), phase, meter, detail);
+  const out = h('div', { class: 'list' });
+  let items = [], loadingList = false;
+  const refresh = h('button', { class: 'sec', onclick: load }, T('swRefreshList'));
+  m.append(status, h('div', { class: 'row' }, refresh), out);
+  const outcomes = { done: 'swFinished', restart: 'swRestart', restartRetry: 'swRestartRetry', restarting: 'swRestarting', noUpdate: 'swNotApplicable', missing: 'swNoWinget', timeout: 'swTimeout', busy: 'jobBusy' };
+  swPaint = () => {
+    if (!status.isConnected) return;
+    refresh.disabled = !!swRun?.busy || loadingList;
+    for (const b of out.querySelectorAll('button')) b.disabled = !!swRun?.busy || (swRun?.needsRefresh && b.dataset.packageId === swRun.id);
+    status.hidden = !swRun;
+    if (!swRun) return;
+    status.firstChild.textContent = swRun.name;
+    const { busy, progress: p, result: r } = swRun;
+    if (!busy) {
+      phase.className = r?.ok ? 'ok' : 'wr';
+      phase.textContent = T(outcomes[r?.status] || 'swFailed');
+      meter.hidden = true;
+      detail.replaceChildren(h('bdi', { dir: 'auto' }, [r?.msg || r?.error, r?.code].filter(Boolean).join(' · ')));
+      detail.hidden = !detail.textContent;
+      return;
+    }
+    phase.className = '';
+    const pct = p.pct ?? p.estimate;
+    const known = Number.isFinite(pct);
+    const phases = { starting: 'swStarting', preparing: 'swPreparing', download: 'swDownloading', verify: 'swVerifying', install: 'swInstalling' };
+    const measure = [known ? (p.pct == null ? '≈ ' : '') + pct + '%' : '', p.amount].filter(Boolean).join(' · ');
+    phase.replaceChildren(T(phases[p.phase] || 'swStarting'), ' · ', measure ? h('bdi', { dir: 'ltr' }, measure) : T('swPercentUnavailable'));
+    meter.hidden = !known;
+    if (known) meter.value = pct;
+    detail.replaceChildren(p.text ? h('bdi', { dir: 'auto' }, p.text) : null); detail.hidden = !p.text;
+  };
+  async function install(u) {
+    if (swRun?.busy || !(await confirmBox(T('swConfirm') + ' ' + u.name + ' ' + u.version + ' > ' + u.available + '?', [], T('swUpdate'))) || swRun?.busy) return;
+    const step = swRun = { id: u.id, name: u.name, busy: true, progress: { phase: 'starting' } };
+    swPaint();
+    const off = window.api.on('sw:progress', (next) => {
+      step.progress = next.phase !== step.progress.phase || next.pct != null || next.amount ? next : { ...step.progress, ...next };
+      swPaint();
+    });
+    try { step.result = await call('sw:upgrade', u.id); }
+    catch (_) { step.result = { status: 'failed' }; }
+    finally { off(); step.busy = false; }
+    step.needsRefresh = step.result?.status === 'timeout';
+    if (step.result?.ok || ['restart', 'restarting', 'noUpdate'].includes(step.result?.status)) {
+      // Reopening or refreshing reads WinGet again; the outcome remains visible even when its row is gone.
+      items = items.filter((a) => a.id !== u.id);
+      if (out.isConnected) draw();
+    }
+    if (!out.isConnected && !step.needsRefresh) void swReload();
+    swPaint();
+  }
+  function draw() {
+    out.replaceChildren(...(items.length ? items.map((u) => item(u.name, u.id + '  |  ' + u.version + '  >  ' + u.available, h('button', { 'data-package-id': u.id, onclick: () => install(u) }, T('swUpdate')))) : [h('p', { class: 'muted' }, T('swNone'))]));
+    swPaint();
+  }
+  async function load() {
+    if (loadingList) return;
+    loadingList = true; swPaint(); out.replaceChildren(loading());
+    let r;
+    try { r = await call('sw:list'); }
+    catch (_) { r = null; }
+    loadingList = false;
+    if (!out.isConnected) return;
+    if (r?.missing) out.replaceChildren(h('p', { class: 'wr', role: 'status' }, T('swNoWinget')));
+    else if (!Array.isArray(r?.items)) out.replaceChildren(h('p', { class: 'wr', role: 'status' }, T('swListFailed')), r?.detail || r?.code ? h('p', { class: 'muted measured-technical', dir: 'auto' }, [r.detail, r.code].filter(Boolean).join(' · ')) : null);
+    else { items = r.items; if (swRun) swRun.needsRefresh = false; draw(); }
+    swPaint();
+  }
+  swReload = () => { if (out.isConnected) return load(); };
+  swPaint();
+  if (swRun?.busy) {
+    // Avoid another WinGet lookup while the installer is holding the source/application.
+    out.replaceChildren(h('p', { class: 'muted' }, T('swRefreshAfter')));
+  } else await load();
 }
 
 // ---------- Context menu ----------
@@ -242,18 +348,43 @@ async function networkPage(m) {
 }
 
 // ---------- Wipe free space (section on the Privacy page) ----------
+let unsubscribeWipe;
 function wipeSection(m) {
-  const st = h('span', { class: 'muted' }); let running = false;
-  const b = h('button', { class: 'sec', onclick: async () => {
-    if (running) { await call('wipe:stop'); running = false; b.textContent = T('wipeStart'); st.textContent = ''; return; }
-    if (!(await confirmBox(T('wipeConfirm'), [], T('wipeTitle'), true))) return;
-    if ((await call('wipe:start', 'C')) === true) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); } else st.textContent = T('failed');
+  unsubscribeWipe?.();
+  let current = null, handling = false, hint = '';
+  const st = h('span', { class: 'wipe-status', role: 'status', 'aria-live': 'polite' });
+  function render(next) {
+    if (next && Number.isSafeInteger(next.sequence) && next.sequence >= (current?.sequence ?? -1)) current = next;
+    const phase = current?.phase || 'idle';
+    const result = current?.outcome;
+    const keys = { completed: 'wipeCompleted', cancelled: 'wipeCancelled', interrupted: 'wipeInterrupted', failed: 'wipeFailed', stopFailed: 'wipeStopFailed' };
+    b.disabled = !current || handling || phase === 'starting' || phase === 'stopping';
+    b.textContent = T(phase === 'idle' ? 'wipeStart' : 'wipeStop');
+    st.className = 'wipe-status ' + (['failed','stopFailed','interrupted'].includes(result) || hint ? 'wr' : result === 'completed' ? 'ok' : 'muted');
+    st.textContent = hint || (phase === 'starting' ? T('wipePreparing') : phase === 'stopping' ? T('wipeCancelling') : result && keys[result] ? T(keys[result]) : phase === 'running' ? T('wipeRunning') : '');
+  }
+  const b = h('button', { class: 'sec', disabled: true, onclick: async () => {
+    if (handling || !current || !['idle','running'].includes(current.phase)) return;
+    handling = true; hint = ''; render();
+    try {
+      if (current.phase === 'running') {
+        const x = await call('wipe:stop', current.id);
+        if (!x?.state) hint = T('wipeStatusUnavailable');
+        render(x?.state);
+      } else {
+        if (!(await confirmBox(T('wipeConfirm'), [], T('wipeTitle'), true))) return;
+        const x = await call('wipe:start', 'C');
+        if (!x?.state || x.reason === 'unavailable') hint = T('wipeStatusUnavailable');
+        render(x?.state);
+      }
+    } catch (_) { hint = T('wipeStatusUnavailable'); }
+    finally { handling = false; render(); }
   } }, T('wipeStart'));
-  window.api.on('wipe:done', (code) => { running = false; b.textContent = T('wipeStart'); st.textContent = T(code === 0 || code === null ? 'wipeDone' : 'failed'); });
-  call('wipe:running').then((r) => { if (r === true) { running = true; b.textContent = T('wipeStop'); st.textContent = T('wipeRunning'); } });
+  unsubscribeWipe = window.api.on('wipe:state', state => { if (b.isConnected) { hint = ''; render(state); } });
   m.append(h('h1', { style: 'margin-top:26px;font-size:18px' }, T('wipeTitle')), h('p', { class: 'sub' }, T('wipeSub')), h('div', { class: 'row' }, b, st));
+  call('wipe:running').then(state => { if (!state || !Number.isSafeInteger(state.sequence)) hint = T('wipeStatusUnavailable'); render(state); })
+    .catch(() => { hint = T('wipeStatusUnavailable'); render(); });
 }
-
 
 // ---------- Device details ----------
 async function devicePage(m) {
@@ -291,25 +422,46 @@ async function badSectorsPage(m) {
   m.append(h('div', { class: 'banner' }, T('badHonest')));
   const drives = (await call('bad:drives')) || [];
   if (!Array.isArray(drives) || !drives.length) { m.append(h('p', { class: 'muted' }, T('none'))); return; }
-  let cur = drives[0];
-  const sel = h('select', { onchange: (e) => { cur = drives.find((d) => d.letter === e.target.value); res.replaceChildren(); } }, drives.map((d) => h('option', { value: d.letter }, d.letter + ' ' + d.label + '  (' + fmt(d.size) + ')')));
+  let cur = drives[0], locked = false;
+  const sel = h('select', { onchange: (e) => { if (locked) { e.target.value = cur.letter; return; } cur = drives.find((d) => d.letter === e.target.value) || cur; res.replaceChildren(); } }, drives.map((d) => h('option', { value: d.letter }, d.letter + ' ' + d.label + '  (' + fmt(d.size) + ')')));
   const res = h('div', {});
+  const lock = (on) => { locked = on; sel.disabled = check.disabled = surf.disabled = on; };
   const check = h('button', { onclick: async () => {
-    check.disabled = true; res.replaceChildren(loading());
-    const r = await runJob(T('badCheck'), () => call('bad:health', cur.letter)); check.disabled = false;
-    if (!r || !r.ok) { res.replaceChildren(h('p', { class: 'bd' }, (r && r.msg) || T('needsAdmin'))); return; }
-    const row = (a, b) => h('div', { class: 'factor' }, h('span', { class: 'muted' }, a), h('b', { dir: 'auto', style: 'font-weight:500' }, b == null || b === '' ? T('devNA') : String(b)));
-    res.replaceChildren(h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h3', {}, (r.model || cur.letter) + '  ', h('span', { class: r.warn ? 'bd' : 'ok' }, r.warn ? T('badWarnTitle') : T('hGood'))),
-      row(T('hStatus'), r.health + ' / ' + r.op), row(T('hType'), r.media), row(T('hErr'), (r.readErr == null ? T('devNA') : r.readErr) + ' / ' + (r.writeErr == null ? T('devNA') : r.writeErr)),
-      row(T('badFS'), r.scan === 'clean' ? T('badFSClean') : r.scan ? r.scan : (r.scanNote || T('devNA'))),
-      r.warn ? h('p', { class: 'bd' }, T('badBackup')) : h('p', { class: 'muted', style: 'font-size:12px' }, T('badNoSMART'))));
+    if (locked) return;
+    const drive = cur;
+    lock(true); res.replaceChildren(loading());
+    try {
+      let r;
+      await runJob(T('badCheck'), async () => {
+        r = await call('bad:health', drive.letter);
+        return r?.ok && r.status !== 'good' ? { ...r, ok: false } : r;
+      }, x => x?.status === 'warning' ? T('badWarnTitle') : x?.status === 'unknown' ? T('badUnverified') : null);
+      if (!r || !r.ok) { res.replaceChildren(h('p', { class: 'bd' }, (r && r.msg) || T('needsAdmin'))); return; }
+      const row = (a, b) => h('div', { class: 'factor' }, h('span', { class: 'muted' }, a), h('b', { dir: 'auto', style: 'font-weight:500' }, b == null || b === '' ? T('devNA') : String(b)));
+      res.replaceChildren(h('div', { class: 'card surface-outcome', style: 'margin-bottom:12px' }, h('h3', {}, h('bdi', {}, drive.letter), ' ', r.model || '', ' ', h('span', { class: r.status === 'warning' ? 'bd' : r.status === 'good' ? 'ok' : 'wr' }, T(r.status === 'warning' ? 'badWarnTitle' : r.status === 'good' ? 'hGood' : 'badUnverified'))),
+        row(T('hStatus'), [r.health, r.op].filter(Boolean).join(' / ')), row(T('hType'), r.media), row(T('hErr'), (r.readErr == null ? T('devNA') : r.readErr) + ' / ' + (r.writeErr == null ? T('devNA') : r.writeErr)),
+        row(T('badFS'), r.scan === 'clean' ? T('badFSClean') : r.scan ? r.scan : (r.scanNote || T('devNA'))),
+        r.status === 'warning' ? h('p', { class: 'bd' }, T('badBackup')) : h('p', { class: 'muted', style: 'font-size:12px' }, T(r.status === 'good' ? 'badNoSMART' : 'badUnverifiedHelp'))));
+    } finally { lock(false); }
   } }, T('badCheck'));
+  const surfaceOutcome = (r) => r?.ok !== true || r.error ? { label: T('badScanFailed'), tone: 'wr' } : r.scheduled === true
+    ? { label: T('badScheduled'), tone: 'muted' } : { label: T('badScanComplete'), tone: r.badKB != null && Number(String(r.badKB).replace(/[^0-9]/g, '')) > 0 ? 'wr' : 'ok' };
   const surf = h('button', { class: 'danger', onclick: async () => {
-    const notes = [T('badSurf1'), T('badSurf2'), cur.system ? T('badSurfSys') : T('badSurfOther'), T('badBackup')];
-    if (!(await confirmBox(T('badSurfTitle') + ' ' + cur.letter + '?', notes, T(cur.system ? 'confirmScheduleDisk' : 'confirmStartDisk')))) return;
-    const r = await runJob(T('badSurfTitle') + ' ' + cur.letter, () => call('bad:surface', cur.letter));
-    if (!r) return;
-    res.replaceChildren(h('div', { class: 'card' }, r.scheduled ? h('p', { class: 'ok' }, T('badScheduled')) : r.ok ? h('p', { class: r.badKB && r.badKB !== '0' ? 'bd' : 'ok' }, T('badDone') + ': ' + (r.badKB != null ? r.badKB + ' KB ' + T('badInBad') : T('devNA'))) : h('p', { class: 'bd' }, r.msg === 'Needs administrator' ? T('needsAdmin') : (r.msg || r.error || 'Failed'))));
+    if (locked) return;
+    const drive = cur;
+    lock(true);
+    try {
+      const notes = [T('badSurf1'), T('badSurf2'), drive.system ? T('badSurfSys') : T('badSurfOther'), T('badBackup')];
+      if (!(await confirmBox(T('badSurfTitle') + ' ' + drive.letter + '?', notes, T(drive.system ? 'confirmScheduleDisk' : 'confirmStartDisk')))) return;
+      const r = await runJob(T('badSurfTitle') + ' ' + drive.letter, () => call('bad:surface', drive.letter), x => {
+        const { label, tone } = surfaceOutcome(x);
+        return { label: '\u2066' + drive.letter + '\u2069 · ' + label, tone };
+      });
+      if (!r) return;
+      const { label, tone } = surfaceOutcome(r);
+      const detail = r.ok !== true || r.error ? r.msg || r.error : r.scheduled ? '' : r.badKB != null ? r.badKB + ' KB · ' + T('badInBad') : T('badScanNoCount');
+      res.replaceChildren(h('div', { class: 'card surface-outcome', role: 'status' }, h('bdi', {}, drive.letter), h('p', { class: tone }, label), detail && detail !== label ? h('p', { class: 'muted' }, detail) : null));
+    } finally { lock(false); }
   } }, T('badSurf'));
   m.append(h('div', { class: 'row' }, sel, check), res, h('h3', { style: 'margin-top:22px' }, T('badSurfHead')), h('p', { class: 'muted' }, T('badSurfSub')), h('div', { class: 'row' }, surf));
 }
@@ -373,9 +525,17 @@ async function msAppsPage(m) {
     if (!ids.length && !apps.length) return;
     const notes = [ids.length ? T('msConfirmEdge') : null, apps.length ? T('msConfirmApps') + ': ' + apps.map((a) => a.name).join(', ') : null, T('msNoUninstall')].filter(Boolean);
     if (!(await confirmBox(T('msApply') + '?', notes, T(ids.length && apps.length ? 'confirmMsBoth' : apps.length ? 'confirmMsRemove' : 'confirmMsSettings')))) return;
-    goBtn.disabled = true; let bad = 0;
+    goBtn.disabled = true; let bad = 0; msg.className = 'muted'; msg.textContent = '';
     if (ids.length) { const x = await runJob(T('msEdgeTitle'), () => call('ms:edge', ids)); bad += Array.isArray(x) && x.length === ids.length ? x.filter(y => !y.ok).length : ids.length; }
-    if (apps.length) { const x = await runJob(T('msAppsTitle'), () => call('ms:remove', apps.map((a) => a.id))); bad += Array.isArray(x) && x.length === apps.length ? x.filter(y => !y.ok).length : apps.length; }
+    if (apps.length) {
+      const x = await runJob(T('msAppsTitle'), () => call('ms:remove', apps.map(a => a.id)));
+      if (x?.error === 'msRpRequired') {
+        msg.className = 'wr ms-gate';
+        msg.textContent = T('msRpRequired') + (ids.length ? ' ' + T(bad ? 'msEdgeSomeFailed' : 'msEdgeAlreadyApplied') : '');
+        msg.setAttribute('role', 'status'); goBtn.disabled = false; return;
+      }
+      bad += Array.isArray(x) && x.length === apps.length ? x.filter(y => !y.ok).length : apps.length;
+    }
     msg.textContent = bad ? bad + ' ' + T('msFailed') : T('msDone');
     state.dash = null; setTimeout(() => go('msapps'), 1800);
   } }, T('msApply'));
