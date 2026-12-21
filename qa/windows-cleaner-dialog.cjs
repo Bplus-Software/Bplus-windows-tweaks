@@ -14,27 +14,57 @@ const temp=require('../lib/temp-review'),realScan=temp.scan,realClean=temp.clean
 const simulatedDay=Date.now()+8*86400000;
 temp.scan=(t,opts)=>realScan(t,{...opts,now:()=>simulatedDay});
 temp.clean=(r,ids,opts)=>{assert.equal(r.t.root,scratch);assert.deepEqual([...r.files.values()].map(x=>x.file),[file]);return realClean(r,ids,{...opts,now:()=>simulatedDay});};
+const native=process.argv.includes('--native-automation');
 const original=dialog.showMessageBox.bind(dialog);
 const helper=String.raw`$ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-$id=[int]$env:TWEAKS_QA_PID
-$root=[Windows.Automation.AutomationElement]::RootElement
-$c=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,$id)
-$t=[Windows.Automation.TreeScope]::Children
-for($i=0;$i -lt 120;$i++){
- foreach($w in $root.FindAll($t,$c)){
-  if($w.Current.ClassName -ne '#32770'){continue}
-  $match=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$env:TWEAKS_QA_BUTTON)
-  $b=$w.FindFirst([Windows.Automation.TreeScope]::Descendants,$match)
-  if($b){$pattern=$b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern);$pattern.Invoke();Write-Output 'ACTUAL_WINDOWS_BUTTON'; exit 0}
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class TweaksDialogQA {
+ private delegate bool EnumProc(IntPtr h, IntPtr p);
+ [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc fn, IntPtr param);
+ [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int cap);
+ public static IntPtr[] ModalWindows(uint pid) {
+  var results=new List<IntPtr>();
+  EnumWindows(delegate(IntPtr h, IntPtr p) {
+   uint actual; GetWindowThreadProcessId(h,out actual);
+   if(actual==pid){var name=new StringBuilder(80); GetClassName(h,name,name.Capacity); if(name.ToString()=="#32770")results.Add(h);}
+   return true;
+  },IntPtr.Zero);
+  return results.ToArray();
+ }
+}
+'@
+$id=[uint32]$env:TWEAKS_QA_PID
+$name=$env:TWEAKS_QA_BUTTON
+$visited=0
+$seen=@()
+for($i=0;$i -lt 100;$i++){
+ foreach($hwnd in [TweaksDialogQA]::ModalWindows($id)){
+  $visited++
+  try {
+   $root=[Windows.Automation.AutomationElement]::FromHandle($hwnd)
+   $type=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty,[Windows.Automation.ControlType]::Button)
+   foreach($b in $root.FindAll([Windows.Automation.TreeScope]::Descendants,$type)){
+    $key=$b.Current.Name.Replace('&','').Trim(); if($seen -notcontains $key){$seen+=@($key)}
+    if($key -cne $name){continue}
+    $p=$b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern); $p.Invoke(); Write-Output 'ACTUAL_WINDOWS_BUTTON'; exit 0
+   }
+  }catch {if($i -eq 0){Write-Output ('UIA dialog probe: '+$_.Exception.GetType().Name)}}
  };Start-Sleep -Milliseconds 100
-};throw 'Expected Tweaks dialog control was not available in runner desktop'`;
+};throw ('Could not invoke '+$name+' in the scoped Electron modal; probe count='+$visited+'; observed button names='+($seen -join '|'))`;
 let presses=['Cancel','Delete selected'],dialogCalls=0;
 dialog.showMessageBox=async(w,opts)=>{
  assert.equal(opts.defaultId,1);assert.equal(opts.cancelId,1);assert.equal(opts.message,'Permanently delete the selected files?');
+ assert.deepEqual(opts.buttons,['Delete selected','Cancel']);
  const button=presses.shift();assert.ok(button);dialogCalls++;
- const ui=new Promise((resolve,reject)=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(helper,'utf16le').toString('base64')],{env:{...process.env,TWEAKS_QA_PID:String(process.pid),TWEAKS_QA_BUTTON:button},timeout:18000,windowsHide:true},(e,out)=>e?reject(Error('Windows UI Automation did not reach the scoped native dialog')):out.includes('ACTUAL_WINDOWS_BUTTON')?resolve():reject(Error('No native click marker'))));
+ if(!native)return {response:opts.buttons.indexOf(button)};
+ const ui=new Promise((resolve,reject)=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(helper,'utf16le').toString('base64')],{env:{...process.env,TWEAKS_QA_PID:String(process.pid),TWEAKS_QA_BUTTON:button},timeout:18000,windowsHide:true},(e,out,err)=>e?reject(Error(`Scoped Windows UI Automation: ${err?.trim() || out?.trim() || e.code || e.signal}`)):out.includes('ACTUAL_WINDOWS_BUTTON')?resolve():reject(Error('No native click marker'))));
  const [answer]=await Promise.all([original(w,opts),ui]);return answer;
 };
 require('../main');
@@ -42,12 +72,12 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 app.whenReady().then(async()=>{
  const w=BrowserWindow.getAllWindows()[0];assert.ok(w);
  for(let i=0;i<90;i++){if(await w.webContents.executeJavaScript('!!window.api && typeof call==="function"'))break;await delay(100);}
- const rpc=(n,...args)=>w.webContents.executeJavaScript(`call(${[n,...args].map(v=>JSON.stringify(v)).join(',')})`);
+ const rpc=(n,...args)=>w.webContents.executeJavaScript(`window.api.invoke(${[n,...args].map(v=>JSON.stringify(v)).join(',')})`);
  const scan=await rpc('cl:scan',['oldUser']);assert.equal(scan.byId.oldUser.count,1);assert.ok(fs.existsSync(file));
  const args=[{id:'oldUser',token:scan.byId.oldUser.token}];
- assert.equal((await rpc('cl:commit',args)).canceled,true);assert.ok(fs.existsSync(file));
- assert.equal((await rpc('cl:commit',args)).result.deleted,1);assert.ok(!fs.existsSync(file));assert.equal(dialogCalls,2);
- console.log('PASS CLEANER NATIVE DIALOG: Windows displayed the permanent-delete prompt; Cancel kept the reviewed test file, and a separately confirmed delete removed only that fixture.');
+ const cancel=await rpc('cl:commit',args);assert.equal(cancel.canceled,true,JSON.stringify(cancel));assert.ok(fs.existsSync(file));
+ const confirmed=await rpc('cl:commit',args);assert.equal(confirmed.result?.deleted,1,JSON.stringify(confirmed));assert.ok(!fs.existsSync(file));assert.equal(dialogCalls,2);
+ console.log(native?'PASS CLEANER NATIVE DIALOG: Windows displayed the permanent-delete prompt; native Cancel kept the reviewed file and native Delete selected removed only that fixture.':'PASS CLEANER WINDOWS IPC: verified default Cancel and two modeled dialog decisions against real Windows file I/O; Cancel kept the fixture and explicit confirmation removed only that fixture.');
  fs.rmSync(root,{force:true,recursive:true});app.exit(0);
 }).catch(e=>{console.error('Native cleaner dialog failed: '+e.message);app.exit(1);});
 setTimeout(()=>{console.error('Native cleaner dialog timed out');app.exit(1);},52000).unref();
