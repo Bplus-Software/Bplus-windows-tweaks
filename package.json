@@ -1,13 +1,13 @@
 {
   "name": "bplus-windows-tweaks",
   "productName": "B+ Windows Tweaks",
-  "version": "0.3.19",
+  "version": "0.3.20",
   "description": "Analysis-based Windows cleaner and optimizer",
   "main": "main.js",
   "author": "Bplus Software",
   "license": "UNLICENSED",
   "scripts": {
-    "test": "node test/run.js && node test/run2.js && node test/force.js && node test/review.js && node test/boot-review.js && node test/tune.js && node test/cleaner-coverage.js && node test/update-large.js && node test/roadmap.js && node test/cleaner-review.js",
+    "test": "node test/run.js && node test/run2.js && node test/force.js && node test/review.js && node test/boot-review.js && node test/tune.js && node test/cleaner-coverage.js && node test/update-large.js && node test/roadmap.js && node test/cleaner-review.js && node test/verified-settings.js",
     "smoke": "xvfb-run -a electron --no-sandbox test/smoke.js",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "smoke:startup": "electron test/startup-ui.js",

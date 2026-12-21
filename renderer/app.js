@@ -318,50 +318,7 @@ function privacy(m) {
 }
 
 // ---------- Optimize ----------
-async function optimize(m) {
-  m.append(h('h1', {}, T('optTitle')), h('p', { class: 'sub' }, T('optNote')));
-  const list = await call('opt:list');
-  if (list.error) { m.append(h('p', { class: 'bd' }, list.error)); return; }
-  state.opt = list;
-  const presetKeys = ['balanced', 'gaming', 'battery', 'custom'];
-  const body = h('div', {});
-  const pills = h('div', { class: 'pills' });
-  function pick(p) {
-    state.preset = p;
-    if (p !== 'custom') for (const t of list) state.optSel[t.id] = !!t.presets[p] && !t.applied && !(t.ssdOnly && state.sys && state.sys.ssd === false);
-    if (p === 'battery') state.optSel.power_balanced_battery = true;
-    draw();
-  }
-  if (!Object.keys(state.optSel).length) for (const t of list) state.optSel[t.id] = false;
-  function draw() {
-    pills.replaceChildren(...presetKeys.map((p) => h('span', { class: 'pill' + (state.preset === p ? ' on' : ''), onclick: () => pick(p) }, T('p_' + p))));
-    const shown = list.filter((t) => t.id !== 'power_balanced_battery' || state.preset === 'battery');
-    body.replaceChildren(
-      h('div', { class: 'list' }, shown.map((t) => {
-        const cb = h('input', { type: 'checkbox', checked: !!state.optSel[t.id] || t.applied, disabled: t.applied, onchange: (e) => { state.optSel[t.id] = e.target.checked; state.preset = 'custom'; } });
-        return h('div', { class: 'item' }, h('label', { class: 'sw' }, cb, h('s')),
-          h('div', { class: 't' }, h('b', {}, T('t_' + t.id)), h('span', { style: 'white-space:normal' }, T('t_' + t.id + '_i'))),
-          t.ssdOnly ? h('span', { class: 'tag admin' }, T('ssdOnly')) : null,
-          t.admin && !(state.sys && state.sys.admin) ? h('span', { class: 'tag admin' }, T('needsAdmin')) : null,
-          t.applied ? h('span', { class: 'tag safe' }, T('applied')) : null);
-      })),
-      h('div', { class: 'row' },
-        h('button', { onclick: async () => {
-          const ids = list.filter((t) => state.optSel[t.id] && !t.applied).map((t) => t.id); if (!ids.length) return;
-          if (!(await confirmBox(T('applySel') + ' (' + ids.length + ')?', [], T('applySel')))) return;
-          const r = await call('opt:apply', ids);
-          const bad = (r || []).filter((x) => !x.ok).length; toast(bad ? bad + ' ' + T('mFailedN') : T('ok'));
-          state.optSel = {}; state.dash = null; go('optimize');
-        } }, T('applySel')),
-        h('button', { class: 'sec', onclick: async () => { const r = await call('opt:undoLast'); toast(r.none ? T('none') : r.ok ? 'OK' : T('failed') + ' (' + (r.failed || 0) + ')', r.ok || r.none ? undefined : 9000); state.dash = null; go('optimize'); } }, T('undoLast'))),
-      h('div', { class: 'list', style: 'margin-top:20px' }, ['trim', 'dns'].map((a) => {
-        const b = h('button', { class: 'sec', onclick: async () => { b.disabled = true; const r = await runJob(T('a_' + a), () => call('opt:action', a)); if (r) toast(r.msg || (r.ok ? T('ok') : T('failed')), 9000); b.disabled = false; } }, T('run'));
-        return h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, T('a_' + a))), b);
-      })));
-  }
-  m.append(h('div', { class: 'row' }, h('span', { class: 'muted' }, T('presets') + ':'), pills), body);
-  draw();
-}
+function optimize(m) { return vdOptimize(m); }
 
 // ---------- Startup ----------
 let undo = null;
@@ -628,7 +585,8 @@ async function restore(m) {
 
 // ---------- Settings ----------
 let selfRun = null, selfPaint = () => {};
-async function settings(m) {
+function settings(m) { return vdSettings(m,generalSettings); }
+async function generalSettings(m) {
   const s = state.boot.settings;
   const set = async (patch) => {
     const next = await call('settings:set', patch);

@@ -123,7 +123,7 @@ async function startupReview(m, commonStartup) {
     if (inv && !force) { draw(); return; }
     busy = true; tabsDraw(); content.replaceChildren(loading()); inv = await call('startup:inventory'); busy = false; tabsDraw(); draw();
   }
-  m.append(tabs, content); tabsDraw(); content.replaceChildren(common); await commonStartup(common, true);
+  m.append(tabs, content); tabsDraw(); content.replaceChildren(common); await vdStartup(common, commonStartup);
 }
 
 function registryReview(m) {

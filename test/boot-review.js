@@ -60,7 +60,7 @@ for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.js'))) {
     calls++;
   }
 }
-assert.equal(calls, 33); assert.equal(clean, 1);
+assert.equal(calls, 32); assert.equal(clean, 1);
 (async () => {
   const ts = '2026-12-16T12:42:00.000Z', bootId = String(Date.parse(ts));
   assert.deepEqual(boot.parseBoot({ LastBoot: ts, EventBoot: ts, BootMs: 27460 }), { bootId, secs: 27 });

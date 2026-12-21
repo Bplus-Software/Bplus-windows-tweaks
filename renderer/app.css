@@ -202,3 +202,7 @@ body.light #main [role=status].bd{color:#a62828}
 .rm-battery-progress::-webkit-progress-value{background:var(--ac)}
 
 .cl-options .tw-item{flex-wrap:wrap}.cl-options .tw-info{min-width:min(100%,14rem)}.cl-include{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tx)}.cl-options .tw-item>input,.cl-include input{accent-color:var(--ac)}
+
+/* Verified optimization and Windows preferences stay in the app's existing pages. */
+.vd-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}.vd-column{display:grid;gap:8px;min-width:0}.vd-column h2{font-size:16px;margin:0}.vd-column p{margin:0}.vd-columns .tw-item{gap:6px;flex-wrap:wrap}.vd-columns .tw-item .tw-info{min-width:min(100%,10.5em)}.vd-review{min-width:0}.vd-value-row{display:grid;grid-template-columns:minmax(0,.7fr) repeat(2,minmax(0,1fr));gap:8px;border-bottom:1px solid var(--pn2);padding:4px 0;overflow-wrap:anywhere}.vd-value-row .tw-path{white-space:normal}.vd-value-head,.vd-settings-tabs,.vd-start-tabs{margin-bottom:10px}.vd-value-head{font-size:12px;color:var(--tx2)}
+@media(max-width:980px){.vd-columns{grid-template-columns:minmax(0,1fr)}}

@@ -6,6 +6,9 @@ const { spawn } = require('child_process');
 const win = require('./lib/win');
 const cleaner = require('./lib/clean');
 const optimize = require('./lib/optimize');
+const verifiedSettings = require('./lib/verified-settings');
+const storeStartup = require('./lib/store-startup');
+const progress = require('./lib/native-progress').create(()=>win.isWin?mainWin:null);
 const startup = require('./lib/startup');
 const apps = require('./lib/apps');
 const system = require('./lib/system');
@@ -277,7 +280,7 @@ h('sys:relaunchAdmin', async () => {
 
 h('clean:scan', async (groups, only) => {
   const g = Array.isArray(groups) && groups.every((x) => ['clean', 'privacy'].includes(x)) ? groups : ['clean'];
-  const { items, store } = await cleaner.scan(g, (p) => send('clean:progress', p), process.env, { skip: only ? [...manualTemp] : ['duplicates', ...manualTemp], only: only || undefined });
+  const { items, store } = await progress.track(1,()=>cleaner.scan(g, (p) => send('clean:progress', p), process.env, { skip: only ? [...manualTemp] : ['duplicates', ...manualTemp], only: only || undefined }));
   for (const i of items) {
     const files = store.get(i.id) || [];
     lastScan.set(i.id, files);
@@ -306,7 +309,7 @@ h('cl:scan',async ids=>{
   if(!win.isWin)return {error:'clScanUnavailable'};
   if(cleanReviewBusy)return {error:'twBusy'};
   if(!Array.isArray(ids)||!ids.length||ids.length>3||new Set(ids).size!==ids.length||ids.some(id=>!cleanReview.SAFE.has(id)))return {error:'clScanUnavailable'};
-  cleanReviewBusy=true;
+  cleanReviewBusy=true;const badge=progress.begin(1);
   try {
     const byId={}; cleanReviewRuns.clear();
     for(const id of ids){
@@ -317,7 +320,7 @@ h('cl:scan',async ids=>{
       cleanReviewRuns.set(id,entry);byId[id]=scanClSummary(entry);
     }
     return {byId};
-  } finally{cleanReviewBusy=false;}
+  } finally{cleanReviewBusy=false;badge.done();}
 });
 h('cl:files',(id,token,offset)=>{
   const r=cleanReviewRuns.get(id);
@@ -363,7 +366,7 @@ h('cl:scanEmpty',async (token,options)=>{
   if(!win.isWin||!emptyReviewScope||token!==emptyReviewScope.token)return {error:'clScopeBlocked'};
   if(emptyReviewBusy)return {error:'twBusy'};
   emptyReviewBusy=true;
-  try{return await cleanReview.scanEmpty(emptyReviewScope.root,options,{denied:emptyReviewScope.denied});}
+  try{return await progress.track(1,()=>cleanReview.scanEmpty(emptyReviewScope.root,options,{denied:emptyReviewScope.denied}));}
   finally{emptyReviewBusy=false;}
 });
 
@@ -424,7 +427,32 @@ h('ms:remove', async (names) => {
 h('ms:store', (family) => { if (/^[A-Za-z0-9._-]+_[a-z0-9]+$/.test(family || '')) { shell.openExternal('ms-windows-store://pdp/?PFN=' + family); return true; } return false; });
 h('ram:free', () => tools.freeRam());
 h('opt:list', () => optimize.list());
-h('opt:apply', (ids) => optimize.apply(ids, dataDir()));
+let vdController;
+const vdNames={power_high:['High-performance power plan','خطة الأداء العالي'],power_balanced_battery:['Balanced power plan','خطة الطاقة المتوازنة'],visual_fx:['Visual performance','الأداء المرئي'],game_dvr:['Background game recording','التسجيل في الخلفية'],ads_tips:['Windows suggestions','اقتراحات ويندوز'],bg_apps:['Background apps','تطبيقات الخلفية'],telemetry:['Diagnostic services','خدمات التشخيص'],sysmain:['SysMain','SysMain'],indexing:['Search indexing','فهرسة البحث'],hibernate:['Hibernation','الإسبات'],'custom:extensions':['File name extensions','امتدادات الملفات'],'custom:hidden':['Ordinary hidden files','الملفات المخفية العادية'],'custom:launch':['File Explorer start page','صفحة بدء مستكشف الملفات'],'custom:transparency':['Transparency effects','تأثيرات الشفافية']};
+const vd=()=>vdController||=verifiedSettings.create({dir:dataDir(),writeConfirm:async(mode,id,n)=>{
+  if(!mainWin||mainWin.isDestroyed())return false;
+  const ar=tl()===TL.ar,back=mode==='undo', labels=vdNames[id];if(!labels)return false;
+  const result=await dialog.showMessageBox(mainWin,{type:back?'question':'warning',noLink:true,cancelId:1,defaultId:1,
+    message:back?(ar?'التراجع عن هذا التعديل؟':'Undo this change?'):(ar?'تطبيق هذا التعديل؟':'Apply this change?'),detail:labels[ar?1:0]+' · '+new Intl.NumberFormat(ar?'ar-EG':'en').format(n),buttons:[back?(ar?'تراجع':'Undo'):(ar?'تطبيق':'Apply'),ar?'إلغاء':'Cancel']});return result.response===0;
+}});
+h('vd:list',()=>vd().list());h('vd:preview',(id,v)=>vd().preview(id,v));h('vd:apply',token=>vd().apply(token));h('vd:undo',uid=>vd().undo(uid));h('vd:custom',()=>vd().customState());
+const vdLegacyIds=new Set(['telemetry','sysmain','indexing','hibernate']);let vdLegacyBusy=false;
+h('vd:legacy',async id=>{
+ if(!win.isWin||!vdLegacyIds.has(id)||!mainWin||mainWin.isDestroyed())return {error:'vdUnavailable'};
+ if(vdLegacyBusy)return {error:'busy'};
+ vdLegacyBusy=true;
+ try{
+  if(!await win.isAdmin())return {error:'needsAdmin'};
+  const ar=tl()===TL.ar;
+  const confirmation=await dialog.showMessageBox(mainWin,{type:'warning',defaultId:1,cancelId:1,noLink:true,
+    message:ar?'تطبيق الإجراء السابق؟':'Apply this legacy action?',detail:vdNames[id][ar?1:0]+'\n'+(ar?'تُحفظ نسخة التراجع بالنظام السابق. لا يتوفّر تحقّق كامل ولا تراجع فردي آمن لهذا الإجراء.':'Uses the earlier Restore backup. Full verification and safe individual undo are not available for this action.'),buttons:ar?['تطبيق الإجراء السابق','إلغاء']:['Apply legacy action','Cancel']});
+  if(confirmation.response!==0)return {canceled:true};
+  if(!await win.isAdmin())return {error:'needsAdmin'};
+  const r=await optimize.apply([id],dataDir());return {legacy:true,reported:r[0]?.ok===true};
+ }finally{vdLegacyBusy=false;}
+});
+h('vd:startup',()=>win.isWin?storeStartup.list():{error:'vdUnavailable'});
+h('vd:startupSettings',async()=>{if(!win.isWin)return false;await shell.openExternal('ms-settings:startupapps');return true;});
 h('opt:undoLast', () => optimize.undoLast(dataDir()));
 h('opt:undoAll', () => optimize.undoAll(dataDir()));
 h('opt:undoCount', () => optimize.readUndo(dataDir()).length);
@@ -533,7 +561,7 @@ h('disk:big', async (minMB, scope) => {
   lastBig = new Map();
   const where = scope?.where ?? 'common';
   if (where !== 'common' && (!Object.hasOwn(bigChoices, where) || !bigChoices[where].has(scope.path))) return { error: 'bigInvalidScope' };
-  const job = bigScan = { cancelled: false };
+  const job = bigScan = { cancelled: false };const badge=progress.begin(1);
   try {
     const r = await cleaner.bigFiles(Math.max(10, Math.min(5000, +minMB || 100)), 100, process.env, {
       roots: where === 'common' ? undefined : [scope.path],
@@ -548,7 +576,7 @@ h('disk:big', async (minMB, scope) => {
       return { ...f, canTrash };
     });
     return { files, roots: r.roots, total: r.total, stopped: r.stopped, info: r.info };
-  } finally { bigScan = null; }
+  } finally { bigScan = null; badge.done(); }
 });
 h('disk:bigStop', () => { if (!bigScan) return false; bigScan.cancelled = true; return true; });
 h('disk:reveal', (p) => { if (!lastBig.has(p)) return false; shell.showItemInFolder(p); return true; });
@@ -600,24 +628,24 @@ h('update:install', async (mode, expectedTag) => {
   if (expectedTag !== release.tag) return { error: 'noRelease' };
   if (!updater.validSha(release.sha256)) return { error: 'checksum' };
   if (updFetching || updLaunching || updStarted) return { error: 'busy' };
-  updCandidate = null; updPending = false; updFetching = true;
+  updCandidate = null; updPending = false; updFetching = true;const badge=progress.begin(3);
   const s = readSettings(); const how = mode === 'now' ? 'now' : s.updDownloadOnly ? 'download' : s.updOnClose ? 'close' : 'now';
   const stage = (o) => send('update:stage', o);
   let file;
   try {
     let lastPulse = 0;
     file = await updater.download(release, UPD_DIR(), undefined, {
-      onTry: (i, n) => { lastPulse = 0; stage({ s: 'download', n: i, of: n }); },
+      onTry: (i, n) => { badge.unknown(); lastPulse = 0; stage({ s: 'download', n: i, of: n }); },
       onRetry: (i, n) => stage({ s: 'retry', n: i, of: n }),
       onCacheCheck: () => stage({ s: 'cache' }),
-      onVerify: () => stage({ s: 'verify' }),
+      onVerify: () => {badge.unknown();stage({ s: 'verify' });},
       onTransfer: ({ got, total }) => {
         const now = Date.now();
-        if (now - lastPulse >= 125 || (total && got === total)) { lastPulse = now; send('update:progress', { got, total }); }
+        if (now - lastPulse >= 125 || (total && got === total)) { lastPulse = now; badge.set(got,total);send('update:progress', { got, total }); }
       }
     });
   } catch (e) { logLine({ t: Date.now(), update: { tag: release.tag, stage: 'download', error: String(e.message || e) } }); return { error: e.code === 'checksum' ? 'checksum' : 'download', detail: String(e.message || e), dir: UPD_DIR() }; }
-  finally { updFetching = false; }
+  finally { updFetching = false; badge.done(); }
   const candidate = updCandidate = { file, tag: release.tag, sha256: release.sha256, prerelease: release.prerelease }; stage({ s: 'verified' });
   if (how === 'download') { logLine({ t: Date.now(), update: { tag: release.tag, file, downloaded: true } }); return { ok: true, downloaded: true, file, dir: path.dirname(file) }; }
   if (how === 'close') { updPending = true; logLine({ t: Date.now(), update: { tag: release.tag, file, onClose: true } }); return { ok: true, onClose: true, dir: path.dirname(file) }; }
@@ -740,7 +768,7 @@ let swUpdating = false;
 h('sw:upgrade', async (id) => {
   if (swUpdating) return { ok: false, status: 'busy' };
   swUpdating = true;
-  try { return await tools.wingetUpgrade(String(id), (p) => send('sw:progress', p)); }
+  try { return await progress.track(2,badge=>tools.wingetUpgrade(String(id),p=>{if(Number.isFinite(p?.pct))badge.set(p.pct,100);else if(Number.isFinite(p?.estimate))badge.set(p.estimate,100);else if(['verify','install','preparing'].includes(p?.phase))badge.unknown();send('sw:progress',p);})); }
   finally { swUpdating = false; }
 });
 h('ctx:list', (force) => cached('ctx', () => tools.ctxList(), !!force));
@@ -854,12 +882,12 @@ h('map:pick', async () => {
 h('map:scan', async (dir) => {
   if (mapBusy || compareBusy) return { error: 'twBusy' };
   if (!mapChoices.has(dir) && !mapResults.has(dir)) return { error: 'twMapReadFailed' };
-  mapBusy = true;
+  mapBusy = true;const badge=progress.begin(1);
   try {
     const r = await tune.scanSpace(dir);
     if (!r.error) { mapChoices.add(r.dir); mapResults = new Set([r.dir, ...r.items.map((x) => x.path)]); r.tiles = tune.tiles([...r.items.slice(0, 11), { name: '', group: 'other', size: r.other + r.items.slice(11).reduce((sum, x) => sum + x.size, 0) }, { name: '', group: 'files', size: r.filesHere }]); }
     return r;
-  } finally { mapBusy = false; }
+  } finally { mapBusy = false; badge.done(); }
 });
 h('map:reveal', async (p) => (mapResults.has(p) && (await shell.openPath(p)) === ''));
 
