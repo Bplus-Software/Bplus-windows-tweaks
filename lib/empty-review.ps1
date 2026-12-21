@@ -27,13 +27,24 @@ if($drive.DriveType -ne [IO.DriveType]::Fixed -or $drive.DriveFormat -ne 'NTFS')
 # Hidden, system, reparse, offline, pinned/unpinned, recall on open/data access,
 # encrypted files and unknown recall states are not ordinary empty findings.
 $deny=0x5c5406
-$excluded=@('prefetch','appdata','windows','program files','program files (x86)','programdata','system volume information','$recycle.bin','windowsapps','recovery','config.msi','$windows.~bt','$winreagent','.git','.svn','node_modules')
+$excluded=@('prefetch','appdata','windows','program files','program files (x86)','programdata','system volume information','$recycle.bin','windowsapps','recovery','config.msi','$windows.~bt','$winreagent','boot','efi','msocache','perflogs','.git','.svn','node_modules')
+function Is-Denied([string]$path) {
+ foreach($x in $denyPaths) {
+  if($path.Equals($x,[StringComparison]::OrdinalIgnoreCase) -or $path.StartsWith(($x+'\'),[StringComparison]::OrdinalIgnoreCase)){return $true}
+ };return $false
+}
 function Check-Ancestors([string]$path) {
+ if(Is-Denied $path){return $false}
  for($d=[IO.DirectoryInfo]::new($path); $d.Parent; $d=$d.Parent) {
   if(($d.Attributes.value__ -eq -1) -or ($d.Attributes.value__ -band $deny) -or $excluded -contains $d.Name) {return $false}
  }; return $true
 }
-if(-not (Check-Ancestors $scope)){throw 'Protected scan folder'}
+if($scope -eq $drive.RootDirectory.FullName){
+ if(!$partition){return [pscustomobject]@{ok=$false;reason='scope'}}
+ $disk=Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='"+$scope.Substring(0,2)+"'")
+ if(!$disk -or $disk.DriveType -ne 3 -or $disk.FileSystem -ne 'NTFS' -or $disk.VolumeSerialNumber -ine $serial){return [pscustomobject]@{ok=$false;reason='scope'}}
+} elseif($partition){return [pscustomobject]@{ok=$false;reason='scope'}}
+if(-not (Check-Ancestors $scope)){return [pscustomobject]@{ok=$false;reason='scope'}}
 $tasks=New-Object 'System.Collections.Generic.Stack[string]'; $tasks.Push($scope)
 $rows=New-Object 'System.Collections.Generic.List[object]'; $checked=0; $protected=0; $unread=0; $limited=$false; $clock=[Diagnostics.Stopwatch]::StartNew()
 while($tasks.Count -gt 0 -and -not $limited) {
@@ -46,7 +57,7 @@ while($tasks.Count -gt 0 -and -not $limited) {
    try {
     $item.Refresh(); $attr=$item.Attributes.value__
     if($attr -eq -1){$unread++;continue}
-    if(($attr -band $deny) -or $excluded -contains $item.Name){$protected++;continue}
+    if(($attr -band $deny) -or $excluded -contains $item.Name -or (Is-Denied $item.FullName)){$protected++;continue}
     $isDir=(($attr -band 16) -ne 0)
     if($isDir) { $tasks.Push($item.FullName); if(-not $wantFolders){continue}; $entries=$item.EnumerateFileSystemInfos().GetEnumerator(); try { if($entries.MoveNext()){continue} } finally {$entries.Dispose()} }
     elseif(-not $wantFiles -or $item.Length -ne 0){continue}
@@ -54,9 +65,13 @@ while($tasks.Count -gt 0 -and -not $limited) {
     $state=[BplusStreamInspection]::Check($item.FullName,$isDir)
     if($state -eq 2){$unread++;continue}; if($state -ne 0){$protected++;continue}
     $kind=if($isDir){'folder'}else{'file'}
-    $rows.Add([pscustomobject]@{kind=$kind;relative=$item.FullName.Substring($scope.Length+1)})
+    $rows.Add([pscustomobject]@{kind=$kind;relative=$item.FullName.Substring($scope.TrimEnd('\').Length+1)})
    } catch {$unread++}
   }
  } catch {$unread++}
+}
+if($partition){
+ $after=Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='"+$scope.Substring(0,2)+"'")
+ if(!$after -or $after.DriveType -ne 3 -or $after.FileSystem -ne 'NTFS' -or $after.VolumeSerialNumber -ine $serial){return [pscustomobject]@{ok=$false;reason='scope'}}
 }
 [pscustomobject]@{ok=$true;checked=$checked;protected=$protected;unread=$unread;limited=$limited;items=$rows.ToArray()}

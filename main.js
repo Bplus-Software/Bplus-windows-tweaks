@@ -17,6 +17,7 @@ const registry = require('./lib/registry-review');
 const legacyRegistry = require('./lib/registry');
 const tempReview = require('./lib/temp-review');
 const cleanReview = require('./lib/cleaner-review');
+const prefetchReview = require('./lib/prefetch-review');
 const tune = require('./lib/tune');
 const tools = require('./lib/tools');
 const { game } = require('./lib/game');
@@ -349,6 +350,69 @@ h('cl:commit',async choices=>{
     logLine({t:Date.now(),recommendedReview:result});return {result};
   }finally{cleanReviewBusy=false;}
 });
+const emptyExclusions=()=>[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.ProgramData,process.env.APPDATA,process.env.LOCALAPPDATA,process.env.OneDrive,process.env.OneDriveCommercial,process.env.OneDriveConsumer,app.getPath('userData'),path.dirname(process.execPath)];
+let prefetchRun=null, partitionOffers=new Map();
+const listedPrefetch=(token)=>prefetchRun?.token===token&&prefetchRun?.expires>Date.now()?prefetchRun:null;
+const cleanerMain=(ch,fn)=>ipcMain.handle(ch,async(e,...args)=>{
+  if(!win.isWin||!mainWin||mainWin.isDestroyed()||e.sender!==mainWin.webContents||e.senderFrame!==e.sender.mainFrame)return {error:'clScanUnavailable'};
+  try{return await fn(...args);}catch{return {error:'clScanUnavailable'};}
+});
+cleanerMain('cl:prefetchScan',async()=>{
+  if(cleanReviewBusy)return {error:'twBusy'};
+  prefetchRun=null;cleanReviewBusy=true;
+  try {
+    if(!await win.isAdmin())return {error:'needsAdmin'};
+    const r=await progress.track(1,()=>prefetchReview.scan());if(r.error)return r;
+    prefetchRun={...r,token:crypto.randomUUID(),expires:Date.now()+600000};return scanClSummary(prefetchRun);
+  } finally{cleanReviewBusy=false;}
+});
+cleanerMain('cl:prefetchFiles',(token,offset)=>{
+  const r=listedPrefetch(token);
+  if(!r||!Number.isSafeInteger(offset)||offset<0||offset>1500)return {error:'twRescan'};
+  return {count:r.files.size,items:[...r.files.values()].slice(offset,offset+35).map(({id,file,bytes,modified})=>({id,file,bytes,modified}))};
+});
+cleanerMain('cl:prefetchCommit',async(token,ids)=>{
+  if(cleanReviewBusy)return {error:'twBusy'};
+  const r=listedPrefetch(token);
+  if(!r||r.partial||!Array.isArray(ids)||!ids.length||ids.length>1500||new Set(ids).size!==ids.length||ids.some(x=>!r.files.has(x)))return {error:'twRescan'};
+  cleanReviewBusy=true;
+  try {
+    if(!await win.isAdmin())return {error:'needsAdmin'};
+    const ar=tl()===TL.ar;
+    const ask=await dialog.showMessageBox(mainWin,{type:'warning',noLink:true,defaultId:1,cancelId:1,
+      buttons:ar?['احذف ملفات Prefetch','إلغاء']:['Delete Prefetch files','Cancel'],
+      message:ar?'حذف ملفات Prefetch المحدّدة نهائيًا؟':'Permanently delete the selected Prefetch files?',
+      detail:(ar?'قد يصبح أول تشغيل لويندوز أو فتح التطبيقات أبطأ مؤقتًا.':'The next startup or first app launches may be slower while Windows rebuilds the cache.')+'\n'+new Intl.NumberFormat(ar?'ar-EG':'en').format(ids.length)+' · '+r.t.root});
+    if(ask.response!==0)return {canceled:true};
+    if(!await win.isAdmin()||listedPrefetch(token)!==r)return {error:'twRescan'};
+    prefetchRun=null;
+    const out=await prefetchReview.remove(r,ids);
+    if(out.result)logLine({t:Date.now(),prefetchReview:out.result});return out;
+  } finally{cleanReviewBusy=false;}
+});
+cleanerMain('cl:partitions',async()=>{
+  if(emptyReviewBusy)return {error:'twBusy'};
+  emptyReviewBusy=true;partitionOffers=new Map();
+  try {
+    const r=await cleanReview.partitions();if(r.error)return r;
+    return {items:r.items.map(x=>{const token=crypto.randomUUID();partitionOffers.set(token,{...x,expires:Date.now()+600000});return {root:x.root,name:x.name,token};})};
+  } finally{emptyReviewBusy=false;}
+});
+cleanerMain('cl:scanPartitions',async(tokens,options)=>{
+  if(emptyReviewBusy)return {error:'twBusy'};
+  if(!cleanReview.types(options)||!Array.isArray(tokens)||!tokens.length||tokens.length>4||new Set(tokens).size!==tokens.length)return {error:'clScopeBlocked'};
+  const selected=tokens.map(x=>partitionOffers.get(x));
+  if(selected.some(x=>!x||x.expires<=Date.now()))return {error:'clPartitionChanged'};
+  emptyReviewBusy=true;
+  try{return await progress.track(1,async()=>{
+    const now=await cleanReview.partitions();if(now.error)return now;
+    const results=[];for(const d of selected){
+      if(!now.items.some(x=>x.root===d.root&&x.serial===d.serial)){results.push({root:d.root,error:'clPartitionChanged'});continue;}
+      const r=await cleanReview.scanEmpty(d.root,options,{denied:emptyExclusions(),partition:d.serial});
+      results.push({...r,root:d.root});
+    }return {results};
+  });}finally{emptyReviewBusy=false;}
+});
 h('cl:chooseEmptyFolder',async()=>{
   if(!win.isWin||!mainWin)return {error:'clScanUnavailable'};
   if(emptyReviewBusy)return {error:'twBusy'};
@@ -356,7 +420,7 @@ h('cl:chooseEmptyFolder',async()=>{
   try {
     const r=await dialog.showOpenDialog(mainWin,{properties:['openDirectory','dontAddToRecent']});
     if(r.canceled)return {canceled:true};
-    const denied=[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.ProgramData,process.env.APPDATA,process.env.LOCALAPPDATA,process.env.OneDrive,process.env.OneDriveCommercial,process.env.OneDriveConsumer,app.getPath('userData'),path.dirname(process.execPath)];
+    const denied=emptyExclusions();
     const candidate=r.filePaths[0];
     if(!cleanReview.eligibleRoot(candidate,denied)){emptyReviewScope=null;return {error:'clScopeBlocked'};}
     emptyReviewScope={root:candidate,denied,token:crypto.randomUUID()};return {root:candidate,token:emptyReviewScope.token};
