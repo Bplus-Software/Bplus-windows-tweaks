@@ -56,7 +56,7 @@ app.whenReady().then(async()=>{
   await js("document.querySelector('#registry-coverage summary').click()");
   assert.equal(await js("document.querySelector('#registry-coverage').innerText.includes(tw('ScanReadError'))"),true);
   await shot('tweaks-registry-coverage-fixture');
-  await js("go('clean')");
+  await js("go('clean');document.querySelector('[data-cl-option=oldUser]').click()");await click('clScan');
   await until("document.querySelector('#main').innerText.includes(tw('ScanEmpty'))");
   assert.equal(await js("document.querySelector('#main').innerText.includes(tw('ScanChecked'))"),true);
   await click('twAdvanced');

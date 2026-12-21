@@ -13,8 +13,8 @@ const u=require('../lib/updater');
   let result;
   try{
     const url=`http://127.0.0.1:${server.address().port}/fixture-setup`;
-    const name='Bplus-Windows-Tweaks-Setup-0.3.18-QA.exe';
-    const selected=await u.latest('0.3.17',true,async()=>({ok:true,json:async()=>[{tag_name:'v0.3.18',body:'SHA-256: '+sha,prerelease:true,assets:[{name,browser_download_url:url,size:stat.size}]}]}));
+    const name='Bplus-Windows-Tweaks-Setup-0.3.20-QA.exe';
+    const selected=await u.latest('0.3.17',true,async()=>({ok:true,json:async()=>[{tag_name:'v0.3.20',body:'SHA-256: '+sha,prerelease:true,assets:[{name,browser_download_url:url,size:stat.size}]}]}));
     assert.equal(selected.newer,true);
     const dir=path.join(path.dirname(src),'staged');
     await assert.rejects(u.download({...selected.latest,sha256:'a'.repeat(64)},dir,()=>{},{tries:1}),e=>e.code==='checksum');
