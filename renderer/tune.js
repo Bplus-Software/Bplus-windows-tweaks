@@ -201,76 +201,21 @@ function registryReview(m) {
   m.append(toolsRow, out); render();
 }
 
-function tempReviewPage(m, advancedClean) {
-  twHead(m, T('grp_cleanG'), tw('TempTitle'), tw('TempIntro'));
-  let screen = 'temp', busy = false, last = null, results = {}, checked = {}, detail = null, offset = 0;
-  const body = h('div', { class: 'tw-stack' }), tabs = h('div', { class: 'row tw-between' });
-  const advanced = h('div', {});
-  const re = twButton(T('scan'), () => scan('user'));
-  const cleanBtn = twButton(tw('TempReview'), commit, '');
-  const scopes = [['user', tw('TempUser'), '%TEMP%', tw('TempAgeUser')], ['windows', tw('TempWin'), '%SystemRoot%\\Temp', tw('TempAgeWin')]];
-  function drawTabs() {
-    tabs.replaceChildren(twTabs([['temp', tw('TempTitle')], ['advanced', tw('Advanced')]], (s) => {
-      if (busy || screen === s) return;
-      screen = s; drawTabs(); if (s === 'advanced') { body.replaceChildren(advanced); if (!advanced.hasChildNodes()) advancedClean(advanced); }
-      else draw();
-    }, screen), screen === 'temp' ? re : null);
-    re.disabled = busy;
+function tempReviewPage(m,advancedClean,preset=false) {
+  const header=h('div',{}), tabs=h('div',{class:'row tw-between'}), body=h('div',{});
+  const temp=h('div',{}), empty=h('div',{}), advanced=h('div',{});
+  const names=[['temp',tw('TempTitle')],['empty',cl('Empty')],['advanced',tw('Advanced')]];
+  const views={temp,empty,advanced};let active=null;
+  function show(key){
+    if(active===key)return;
+    if(active&&views[active].querySelector('[data-cl-busy="true"]'))return;
+    active=key;header.replaceChildren();twHead(header,T('grp_cleanG'),key==='empty'?cl('Empty'):tw('TempTitle'),key==='empty'?cl('EmptyIntro'):tw('TempIntro'));
+    tabs.replaceChildren(twTabs(names,show,key));body.replaceChildren(views[key]);
+    if(!views[key].hasChildNodes()){
+      if(key==='temp')clPreset(temp,preset);
+      else if(key==='empty')clEmpty(empty);
+      else {advanced.append(twCallout('Prefetch',cl('Prefetch')));advancedClean(advanced);}
+    }
   }
-  async function scan(scope) {
-    if (busy) return;
-    busy = true; detail = null; delete results[scope]; checked[scope] = false; drawTabs(); body.replaceChildren(loading());
-    results[scope] = await call('temp:scan', scope);
-    if (scope === 'user') checked.user = !!results.user?.count;
-    busy = false; drawTabs(); draw();
-  }
-  async function files(scope, from) {
-    if (busy) return;
-    const r = await call('temp:details', scope, results[scope]?.token, from);
-    detail = { scope, r }; offset = from; draw();
-  }
-  const sum = (prop, scopes2 = scopes) => scopes2.reduce((n, [x]) => n + (results[x]?.[prop] || 0), 0);
-  async function commit() {
-    if (busy) return;
-    const choose = scopes.filter(([s]) => checked[s] && results[s]?.count);
-    if (!choose.length) return;
-    const notes = choose.map(([s, label, p]) => label + ' · ' + p + ' · ' + twNum(results[s].count) + ' · ' + fmt(results[s].bytes));
-    if (!(await confirmBox(tw('TempConfirm'), [...notes, tw('TempPermanent')], T('cleanSelected'), true))) return;
-    busy = true; body.replaceChildren(loading()); drawTabs();
-    last = await call('temp:clean', choose.map(([scope]) => ({ scope, token: results[scope].token })));
-    for (const [s] of choose) { delete results[s]; checked[s] = false; }
-    busy = false; detail = null; drawTabs(); draw();
-  }
-  function outcome() {
-    if (!last) return null;
-    if (last.error) return twError(last);
-    if (!last.result) return twError({ error: 'failed' });
-    const x = last.result;
-    return h('section', { class: 'card tw-panel', 'aria-live': 'polite' }, h('b', {}, tw('TempOutcome')),
-      twMetrics([[tw('TempDeleted'), twNum(x.deleted)], [tw('TempDeletedBytes'), twSize(x.bytes)], [T('skipped'), twNum(x.changed + x.locked + x.missing + x.unreadable + x.protectedCount)]]),
-      h('p', { class: 'muted' }, [['Changed', x.changed], ['Locked', x.locked], ['Missing', x.missing], ['Unread', x.unreadable], ['Protected', x.protectedCount]].filter(([, v]) => v).map(([k, v]) => tw('Temp' + k) + ': ' + twNum(v)).join(' · ') || tw('TempNoSkipped')));
-  }
-  function draw() {
-    if (screen !== 'temp') return;
-    const rows = scopes.map(([scope, title, p, age]) => {
-      const x = results[scope];
-      const change = h('input', { type: 'checkbox', 'aria-label': title, checked: !!checked[scope], disabled: !x?.count || busy, onchange: (e) => { checked[scope] = e.target.checked; draw(); } });
-      const why = h('span', {}, twPath(x?.root || p), ' · ', age, scope === 'windows' ? ' · ' + tw('TempOptIn') : '', typeof x?.checked === 'number' ? h('div', {}, tw('ScanChecked') + ': ' + twNum(x.checked) + ' · ' + (x.partial ? tw('Partial') : x.count ? tw('ScanFound') : tw('ScanEmpty'))) : null);
-      const row = twRow(title, why, h('b', {}, x?.error ? T(x.error) : x ? twSize(x.bytes) : tw('TempNotScanned')), x?.count ? twButton(tw('TempFiles'), () => files(scope, 0)) : twButton(T('scan'), () => scan(scope)));
-      row.prepend(change); return row;
-    });
-    const choose = scopes.filter(([s]) => checked[s] && results[s]?.count), selected = sum('bytes', choose);
-    const skipped = sum('recent') + sum('unreadable') + sum('protectedCount');
-    const d = detail?.r;
-    const prev = twButton(tw('Prev'), () => files(detail.scope, offset - 35)), next = twButton(tw('Next'), () => files(detail.scope, offset + 35));
-    prev.disabled = offset < 35; next.disabled = !d?.count || offset + 35 >= d.count;
-    cleanBtn.disabled = choose.length === 0 || busy;
-    body.replaceChildren(outcome(), twMetrics([[tw('TempEligible'), twSize(sum('bytes'))], [tw('TempEligibleCount'), twNum(sum('count'))], [tw('TempExcluded'), twNum(skipped)]]),
-      h('div', { class: 'tw-items' }, rows),
-      d ? h('section', { class: 'card tw-panel' }, h('div', { class: 'row tw-between' }, h('b', {}, tw('TempFiles')), twButton(T('cancel'), () => { detail = null; draw(); })), d.error ? twError(d) : h('div', { class: 'tw-items' }, d.items.map((x) => twRow(twPath(x.file), new Date(x.modified).toLocaleString(state.lang), h('b', {}, twSize(x.bytes))))), d?.count > 35 ? h('div', { class: 'row' }, prev, h('span', { class: 'muted' }, twNum(offset + 1) + ' / ' + twNum(d.count)), next) : null) : null,
-      Object.values(results).some((x) => x?.partial) ? twCallout(tw('Partial'), tw('TempPartial'), true) : null,
-      skipped ? h('p', { class: 'muted' }, tw('TempChanged') + ': ' + twNum(sum('recent')) + ' · ' + tw('TempUnread') + ': ' + twNum(sum('unreadable')) + ' · ' + tw('TempProtected') + ': ' + twNum(sum('protectedCount'))) : null,
-      twCallout(tw('TempPersonal'), tw('TempPersonalNote')), twBar([tw('SelectedCount') + ': ', twSize(selected)], tw('TempEstimate'), cleanBtn));
-  }
-  m.append(tabs, body); drawTabs(); draw(); scan('user');
+  m.append(header,tabs,body);show('temp');
 }

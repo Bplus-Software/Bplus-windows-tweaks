@@ -1,0 +1,66 @@
+'use strict';
+const {app,BrowserWindow,dialog}=require('electron');
+const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),p=require('node:path');
+const win=require('../lib/win'),temp=require('../lib/temp-review');
+const root=fs.mkdtempSync(p.join(os.tmpdir(),'tweaks-cleaner-fixture-'));
+app.setPath('userData',root);fs.writeFileSync(p.join(root,'settings.json'),JSON.stringify({autoCheck:false,trayAsked:true,fdCtx:false,lang:'ar'}));
+process.env.SystemRoot=p.join(root,'Windows');process.env.LOCALAPPDATA=p.join(root,'Local');process.env.TEMP=p.join(process.env.LOCALAPPDATA,'Temp');
+const selected='C:\\Users\\Example\\Downloads\\Archive';
+let pick=selected, picks=0, scans=[], empty=[], confirmations=[], mutations=[], accept=false, partial=false, unavailable=false, limited=false;
+win.isWin=true;win.isAdmin=async()=>false;win.ps=async()=>({ok:false,out:'',err:''});
+require('../lib/system').info=async()=>({admin:false,disk:{total:512*1073741824,free:214*1073741824},mem:{total:16*1073741824,used:6*1073741824}});
+require('../lib/tools').sysDriveStats=async()=>({ok:true,media:'SSD',health:'Healthy',read:44*1048576,write:12*1048576,busy:6});
+require('../lib/clean').scan=async()=>({store:new Map(),items:[]});
+require('../lib/optimize').list=async()=>['game_dvr','ads_tips','bg_apps'].map(id=>({id,applied:id!=='ads_tips'}));
+temp.physicalDir=async fp=>fp;
+temp.scan=async t=>{
+  assert.ok(t?.root);scans.push(t);
+  const n=t.scope==='user'?3:2,count=n;
+  const files=new Map(Array.from({length:n},(_,i)=>[String(i),{file:t.root+(t.root.includes('\\')?'\\':'/')+(t.scope==='user'?'fixture-'+i+'.tmp':'thumbcache_'+i+'.db'),bytes:50331648,modified:Date.parse('2026-12-03T20:00Z')}]));
+  return {t,files,bytes:n*50331648,recent:2,checked:n+2,protectedCount:1,unreadable:partial&&t.scope==='thumbnails'?2:0,partial:partial&&t.scope==='thumbnails',count};
+};
+temp.clean=async(r,ids)=>{mutations.push({r,ids});return {deleted:ids.length,bytes:r.bytes,changed:0,locked:0,missing:0,protectedCount:0,unreadable:0};};
+win.psJson=async script=>{
+  if(!script.includes('BPLUS_EMPTY_ITEMS'))return null;
+  const folders=script.includes('$wantFolders=$true'),files=script.includes('$wantFiles=$true');empty.push([folders,files]);
+  if(unavailable)return null;
+  return {ok:true,checked:84,protected:5,unread:limited?2:0,limited,items:[...(folders?[{kind:'folder',relative:'نماذج قديمة'},{kind:'folder',relative:'مجلد للتصدير'}]:[]),...(files?[{kind:'file',relative:'notes-empty.txt'}]:[])]};
+};
+dialog.showOpenDialog=async(_w,o)=>{assert.ok(o.properties.includes('openDirectory'));picks++;return {canceled:!pick,filePaths:pick?[pick]:[]};};
+dialog.showMessageBox=async(_w,o)=>{assert.equal(o.defaultId,1);confirmations.push(o);return {response:accept?0:1};};
+const errors=[];app.on('web-contents-created',(_,w)=>w.on('console-message',(_e,l,text)=>{if(l>=3)errors.push(text);}));
+require('../main');
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+app.whenReady().then(async()=>{
+  const w=BrowserWindow.getAllWindows()[0],wc=w.webContents;w.setContentSize(1120,760);
+  const js=s=>wc.executeJavaScript(s);
+  async function until(s){for(let i=0;i<110;i++){if(await js(s))return;await pause(40);}throw Error('Missing UI state '+s+' | '+await js('document.querySelector("#main").innerText'));}
+  async function click(k){const s=`[...document.querySelectorAll('#main button')].find(b=>b.textContent===T(${JSON.stringify(k)})&&!b.disabled)`;await until('!!'+s);await js(s+'.click()');}
+  const view=k=>`document.querySelector('#main').innerText.includes(T(${JSON.stringify(k)}))`;
+  const shot=async n=>{await pause(170);assert.ok(await js("document.querySelector('#main').scrollWidth<=document.querySelector('#main').clientWidth+1"));if(process.env.TWEAKS_SHOTS)fs.writeFileSync(p.join(process.env.TWEAKS_SHOTS,n+'.png'),(await wc.capturePage()).toPNG());};
+  const chosen=()=>js("[...document.querySelectorAll('[data-cl-option]')].map(i=>i.checked)");
+  await until('typeof state!=="undefined" && !!state.boot');
+  await js("const badge=h('div',{id:'fixture-badge',style:'position:fixed;bottom:7px;inset-inline-end:12px;z-index:70;border-radius:6px;border:1px solid #5e708a;background:#1b2230;color:#fff;padding:3px 10px;font-size:12px;pointer-events:none'},'بيانات اختبار');document.body.append(badge);");
+  await until("state.dash?.score===98 && document.querySelector('#dvType')?.textContent==='SSD'");await shot('tweaks-0319-01-dashboard-ar');
+  await click('clOpenPreset');assert.deepEqual(await chosen(),[true,true,false]);assert.equal(scans.length,0);assert.equal(mutations.length,0);assert.equal(confirmations.length,0);
+  await shot('tweaks-0319-02-recommended-ar');
+  assert.equal((await js("window.api.invoke('cl:scan',['prefetch'])")).error,'clScanUnavailable');
+  assert.equal((await js("window.api.invoke('cl:commit',[{id:'oldUser',token:'wrong'}])")).error,'twRescan');
+  partial=true;await click('clScan');await until(view('twPartial'));assert.equal(scans.length,2);assert.equal(scans[0].age,7);assert.ok(scans[1].filter.test('thumbcache_32.db')&&!scans[1].filter.test('iconcache_32.db'));
+  assert.equal(await js("document.querySelectorAll('.cl-include').length"),1);assert.equal(confirmations.length,0);assert.equal(mutations.length,0);
+  await click('twTempFiles');await until("document.querySelector('.tw-panel .tw-item')!==null");
+  await click('clReview');await until("!document.querySelector('#main .danger').disabled");assert.equal(confirmations.length,1);assert.equal(mutations.length,0);
+  accept=true;await click('clReview');await until(view('twTempOutcome'));assert.equal(mutations.length,1);assert.equal(mutations[0].r.t.scope,'user');
+  await click('clEmpty');assert.equal(await js("document.querySelectorAll('[data-cl-item]:checked').length"),0);assert.equal(picks,0);assert.equal(empty.length,0);
+  await click('clChoose');await until("document.querySelector('#main').innerText.includes('Archive')");await shot('tweaks-0319-03-empty-options-ar');
+  await js("document.querySelector('[data-cl-item=folders]').click()");await click('clEmptyScan');await until(view('clEmptyResults'));assert.deepEqual(empty.at(-1),[true,false]);assert.equal(await js("document.querySelector('#main').innerText.includes('notes-empty.txt')"),false);
+  await js("document.querySelector('[data-cl-item=files]').click();document.querySelector('[data-cl-item=folders]').click()");await click('clEmptyScan');await until("document.querySelector('#main').innerText.includes('notes-empty.txt')");assert.deepEqual(empty.at(-1),[false,true]);
+  await js("document.querySelector('[data-cl-item=folders]').click()");await click('clEmptyScan');await until(view('clEmptyResults'));w.setContentSize(1120,900);await shot('tweaks-0319-04-empty-findings-ar');w.setContentSize(1120,760);assert.deepEqual(empty.at(-1),[true,true]);assert.equal(await js("document.querySelector('#main button.danger')"),null);
+  const pathInjection=await js("window.api.invoke('cl:scanEmpty','bad-token',{folders:true,files:true})");assert.equal(pathInjection.error,'clScopeBlocked');
+  limited=true;await click('clRerun');await until(view('clBounded'));unavailable=true;await click('clRerun');await until(view('clScanUnavailable'));
+  pick='C:\\Windows\\Prefetch';await click('clChoose');await until(view('clScopeBlocked'));assert.equal(mutations.length,1);
+  await click('twAdvanced');await until(view('clPrefetch'));
+  w.setContentSize(900,650);await js("state.boot.settings.lang='en';state.boot.settings.theme='light';applyLang();document.querySelector('#fixture-badge').textContent='Fixture data';go('clean');");assert.deepEqual(await chosen(),[false,false,false]);await click('clEmpty');await until(view('clReadOnly'));await shot('tweaks-0319-05-empty-en');
+  assert.deepEqual(errors,[]);console.log('PASS actual Electron renderer and IPC: exact preset, no auto mutation, complete-only review, canceled native dialog, split empty selection, partial/unavailable stops, protected/root/token rejection, no empty removal, Arabic and English.');app.exit(0);
+}).catch(e=>{console.error(e);app.exit(1);});
+setTimeout(()=>{console.error('Cleaner review fixture timeout');app.exit(1);},48000).unref();

@@ -6,7 +6,7 @@ const { tiles } = require('../lib/tune');
 const root = fs.mkdtempSync(path.join(os.tmpdir(),'tweaks-ui-'));
 app.setPath('userData',root); fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({autoCheck:false,trayAsked:true}));
 const errors = [];
-app.on('web-contents-created',(_,wc) => wc.on('console-message',(_e,l,m) => { if(l>=3) errors.push(m); }));
+app.on('web-contents-created',(_,wc) => wc.on('console-message',(_e,l,m) => { if(l>=3){errors.push(m);console.error('renderer console:',m);} }));
 require('../main');
 const wait = (ms=160) => new Promise(r=>setTimeout(r,ms));
 const MB=1048576, GB=1024*MB;
@@ -18,13 +18,13 @@ const sample = {
   'startup:list':[], 'startup:suggest':[], 'startup:inventory':{tasks:[{name:'Sync Fixture',id:'\\Example\\Sync',logon:true,enabled:true}],services:[{name:'Fixture Updater',id:'fixture_updater',running:true,delayed:true},{name:'Example Service',id:'fixture_service',running:false}],phases:{secs:27,mainSecs:16,postSecs:11}},
   'reg:scan':{token:'fixture',partial:false,items:[{id:'1',name:'Example Reader',cat:'muicache',eligible:true,detail:'C:\\Users\\Example\\Reader.exe',key:'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache'},{id:'2',name:'Example Quick Launch',cat:'run_broken',eligible:true,detail:'C:\\Users\\Example\\Launch.exe',key:'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'},{id:'3',name:'Example shared component',cat:'shared_dlls',eligible:false,detail:'C:\\Example\\shared.dll',key:'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\SharedDLLs'}]},
   'reg:backups':{items:[],legacy:0},'reg:clean':{error:'restorePointRequired'},
-  'temp:scan':{token:'fixture',count:231,bytes:482*MB,recent:17,unreadable:0,protectedCount:0},'temp:details':{count:2,items:[{file:'C:\\Users\\Example\\AppData\\Local\\Temp\\fixture-1.tmp',bytes:500,modified:1000},{file:'C:\\Users\\Example\\AppData\\Local\\Temp\\fixture-2.tmp',bytes:721,modified:1000}]},
-  'temp:clean':{result:{deleted:229,bytes:479*MB,changed:1,locked:1,missing:0,unreadable:0,protectedCount:0}}
+  'cl:scan':{byId:{oldUser:{token:'fixture',count:231,bytes:482*MB,recent:17,unreadable:0,protectedCount:0},thumbnails:{token:'second-fixture',count:0,bytes:0}}},'cl:files':{count:2,items:[{file:'C:\\Users\\Example\\AppData\\Local\\Temp\\fixture-1.tmp',bytes:500,modified:1000},{file:'C:\\Users\\Example\\AppData\\Local\\Temp\\fixture-2.tmp',bytes:721,modified:1000}]},
+  'cl:commit':{result:{deleted:229,bytes:479*MB,changed:1,locked:1,missing:0,unreadable:0,protectedCount:0}}
 };
 app.whenReady().then(async () => {
   await wait(1300); const w = BrowserWindow.getAllWindows()[0]; const wc = w.webContents;
   const js = (x) => wc.executeJavaScript(x);
-  const click = async (k) => { await js(`[...document.querySelectorAll('#main button')].find(b=>b.textContent===T(${JSON.stringify(k)})).click()`); await wait(); };
+  const click = async (k) => { const command=`[...document.querySelectorAll('#main button')].find(b=>b.textContent===T(${JSON.stringify(k)})&&!b.disabled)`; for(let i=0;i<50;i++){if(await js('!!'+command)){await js(command+'.click()');await wait();return;}await wait(45);}throw Error('Unavailable action '+k+': '+await js("document.querySelector('#main').innerText")); };
   await js(`{ const fixture=${JSON.stringify(sample)}; window.__mock=(ch,...args)=>{ if(ch==='map:scan'&&args[0]!==fixture[ch].dir)return {...fixture[ch],dir:args[0],items:[],tiles:[],total:0,partial:false}; return fixture[ch] ?? null; }; state.boot.isWin=true; }`);
   const shot = async (file) => { if (process.env.TWEAKS_SHOTS) fs.writeFileSync(path.join(process.env.TWEAKS_SHOTS,file+'.png'),(await wc.capturePage()).toPNG()); };
   for (const [lang,theme,dims] of [['ar','dark',[1120,720]],['en','light',[900,600]]]) {
@@ -46,10 +46,10 @@ app.whenReady().then(async () => {
         assert.equal(await js("document.querySelector('#main [role=alert]').textContent===T('restorePointRequired')"),true);
       }
       if(route==='clean') {
-        assert.deepEqual(await js("[...document.querySelectorAll('.tw-item input')].map(i=>i.checked)"),[true,false]);
+        assert.deepEqual(await js("[...document.querySelectorAll('[data-cl-option]')].map(i=>i.checked)"),[false,false,false]);
+        await js("document.querySelector('[data-cl-option=oldUser]').click()");await click('clScan');
         await click('twTempFiles'); assert.equal(await js("document.querySelectorAll('.tw-panel .tw-item').length"),2);
-        await click('twTempReview'); assert.equal(await js("document.querySelector('#modal').hidden"),false);
-        await js("document.querySelector('#modal button.danger').click()"); await wait();
+        await click('clReview');
         assert.equal(await js("document.querySelector('#main [aria-live] b').textContent===T('twTempOutcome')"),true); await shot('tweaks-0314-clean-result-'+lang);
       }
     }

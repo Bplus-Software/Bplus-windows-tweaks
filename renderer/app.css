@@ -200,3 +200,5 @@ body.light #main [role=status].bd{color:#a62828}
 .rm-battery-progress{display:block;width:100%;height:9px;appearance:none;border:0;border-radius:5px;overflow:hidden}
 .rm-battery-progress::-webkit-progress-bar{background:var(--pn2)}
 .rm-battery-progress::-webkit-progress-value{background:var(--ac)}
+
+.cl-options .tw-item{flex-wrap:wrap}.cl-options .tw-info{min-width:min(100%,14rem)}.cl-include{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tx)}.cl-options .tw-item>input,.cl-include input{accent-color:var(--ac)}

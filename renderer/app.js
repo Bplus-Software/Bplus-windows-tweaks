@@ -112,6 +112,7 @@ function renderPage() {
 // ---------- Dashboard ----------
 async function dashboard(m) {
   m.append(h('h1', {}, T('dashboard')));
+  m.append(twBar(cl('Preset'),cl('ShortcutHint'),twButton(cl('OpenPreset'),()=>{state.cleanPreset=true;go('clean');},'')));
   rmProcessPanel(m);
   const box = h('div', {}); m.append(box);
   const row = h('div', { class: 'row' }, h('button', { id: 'anBtn', onclick: runScore }, T('analyze')));
@@ -293,7 +294,7 @@ function cleanList(groups, container, state2, manual = false) {
   return rescan;
 }
 const cleanState = { sel: {}, items: null }, privState = { sel: {}, items: null };
-function tempReviewEntry(m) { tempReviewPage(m, cleanPage); }
+function tempReviewEntry(m) { const preset=state.cleanPreset===true;state.cleanPreset=false;tempReviewPage(m,cleanPage,preset); }
 function cleanPage(m) {
   m.append(twCallout(tw('Advanced'), tw('TempAdvancedNote')));
   const c = h('div', {}); m.append(c);

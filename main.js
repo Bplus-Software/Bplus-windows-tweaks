@@ -13,6 +13,7 @@ const updater = require('./lib/updater');
 const registry = require('./lib/registry-review');
 const legacyRegistry = require('./lib/registry');
 const tempReview = require('./lib/temp-review');
+const cleanReview = require('./lib/cleaner-review');
 const tune = require('./lib/tune');
 const tools = require('./lib/tools');
 const { game } = require('./lib/game');
@@ -299,45 +300,72 @@ h('clean:run', async (ids) => {
 h('clean:reveal', (p) => { for (const f of lastScan.values()) if (f.some((x) => x.path === p)) { shell.showItemInFolder(p); return true; } return false; });
 h('clean:log', () => { try { return fs.readFileSync(logFile(), 'utf8').trim().split('\n').slice(-200).map((l) => JSON.parse(l)).filter((x) => x.summary).slice(-20); } catch (e) { return []; } });
 
-let tempSnaps = new Map(), tempBusy = false;
-h('temp:scan', async (scope) => {
-  if (!win.isWin || !['user', 'windows'].includes(scope)) return { error: 'twTempRoot' };
-  if (tempBusy) return { error: 'twBusy' };
-  tempBusy = true; tempSnaps.delete(scope);
+const cleanReviewRuns=new Map(); let cleanReviewBusy=false, emptyReviewBusy=false, emptyReviewScope=null;
+const scanClSummary=r=>({token:r.token,root:r.t.root,count:r.files.size,bytes:r.bytes,partial:r.partial,checked:r.checked,unreadable:r.unreadable,protectedCount:r.protectedCount,recent:r.recent});
+h('cl:scan',async ids=>{
+  if(!win.isWin)return {error:'clScanUnavailable'};
+  if(cleanReviewBusy)return {error:'twBusy'};
+  if(!Array.isArray(ids)||!ids.length||ids.length>3||new Set(ids).size!==ids.length||ids.some(id=>!cleanReview.SAFE.has(id)))return {error:'clScanUnavailable'};
+  cleanReviewBusy=true;
   try {
-    if (scope === 'windows' && !await win.isAdmin()) return { error: 'needsAdmin' };
-    const r = await tempReview.scan(tempReview.target(scope));
-    if (r.error) return r;
-    const token = crypto.randomUUID();
-    tempSnaps.set(scope, { ...r, token, expires: Date.now() + 10 * 60000 });
-    const { bytes, recent, unreadable, protectedCount, checked, partial } = r;
-    return { token, bytes, recent, unreadable, protectedCount, checked, partial, root: r.t.root, count: r.files.size };
-  } finally { tempBusy = false; }
-});
-h('temp:details', (scope, token, offset) => {
-  const r = tempSnaps.get(scope);
-  if (!r || r.token !== token || r.expires < Date.now() || !Number.isSafeInteger(offset) || offset < 0) return { error: 'twRescan' };
-  return { count: r.files.size, items: [...r.files.values()].slice(offset, offset + 35).map(({ file, bytes, modified }) => ({ file, bytes, modified })) };
-});
-h('temp:clean', async (chosen) => {
-  if (tempBusy) return { error: 'twBusy' };
-  if (!Array.isArray(chosen) || !chosen.length || chosen.length > 2 || new Set(chosen.map((x) => x.scope)).size !== chosen.length) return { error: 'twRescan' };
-  const jobs = chosen.map((x) => ({ ...x, r: tempSnaps.get(x.scope) }));
-  if (jobs.some(({ r, token }) => !r?.files.size || r.token !== token || r.expires < Date.now())) return { error: 'twRescan' };
-  tempBusy = true;
-  try {
-    if (jobs.some(({ scope }) => scope === 'windows') && !await win.isAdmin()) return { error: 'needsAdmin' };
-    for (const { scope } of jobs) tempSnaps.delete(scope);
-    const result = { deleted: 0, bytes: 0, changed: 0, unreadable: 0, locked: 0, protectedCount: 0, missing: 0 };
-    for (const { r } of jobs) {
-      const part = await tempReview.clean(r, [...r.files.keys()]);
-      for (const k of Object.keys(result)) result[k] += part[k];
+    const byId={}; cleanReviewRuns.clear();
+    for(const id of ids){
+      if(id==='windows'&&!await win.isAdmin()){byId[id]={error:'needsAdmin'};continue;}
+      const r=await tempReview.scan(cleanReview.presetTarget(id));
+      if(r.error){byId[id]=r;continue;}
+      const entry={...r,token:crypto.randomUUID(),expires:Date.now()+600000};
+      cleanReviewRuns.set(id,entry);byId[id]=scanClSummary(entry);
     }
-    logLine({ t: Date.now(), manualTemp: result });
-    return { result };
-  } finally { tempBusy = false; }
+    return {byId};
+  } finally{cleanReviewBusy=false;}
 });
-
+h('cl:files',(id,token,offset)=>{
+  const r=cleanReviewRuns.get(id);
+  if(!r||r.token!==token||r.expires<Date.now()||!Number.isSafeInteger(offset)||offset<0||offset>30000)return {error:'twRescan'};
+  return {count:r.files.size,items:[...r.files.values()].slice(offset,offset+35).map(({file,bytes,modified})=>({file,bytes,modified}))};
+});
+h('cl:commit',async choices=>{
+  if(!win.isWin||!mainWin)return {error:'clScanUnavailable'};
+  if(cleanReviewBusy)return {error:'twBusy'};
+  if(!Array.isArray(choices)||!choices.length||choices.length>3||choices.some(x=>!x||!cleanReview.SAFE.has(x.id))||new Set(choices.map(x=>x.id)).size!==choices.length)return {error:'twRescan'};
+  const jobs=choices.map(({id,token})=>({id,token,r:cleanReviewRuns.get(id)}));
+  const valid=()=>jobs.every(({id,token,r})=>r?.files.size&&!r.partial&&r.expires>Date.now()&&r.token===token&&cleanReviewRuns.get(id)===r);
+  if(!valid())return {error:'twRescan'};
+  cleanReviewBusy=true;
+  try{
+    if(jobs.some(j=>j.id==='windows')&&!await win.isAdmin())return {error:'needsAdmin'};
+    const ar=tl()===TL.ar;
+    const messages=ar?{oldUser:'ملفات الحساب المؤقتة القديمة',thumbnails:'ذاكرة الصور المصغّرة',windows:'ملفات ويندوز المؤقتة'}:{oldUser:'Old account temporary files',thumbnails:'Thumbnail cache',windows:'Windows temporary files'};
+    const answer=await dialog.showMessageBox(mainWin,{type:'warning',noLink:true,defaultId:1,cancelId:1,buttons:ar?['احذف المحدد','إلغاء']:['Delete selected','Cancel'],
+      message:ar?'حذف الملفات المحدّدة نهائيًا؟':'Permanently delete the selected files?',
+      detail:jobs.map(({id,r})=>messages[id]+' ('+new Intl.NumberFormat(ar?'ar-EG':'en').format(r.files.size)+')\n'+r.t.root).join('\n\n')});
+    if(answer.response!==0)return {canceled:true};
+    if(!valid())return {error:'twRescan'};
+    const result={deleted:0,bytes:0,changed:0,unreadable:0,locked:0,protectedCount:0,missing:0};
+    for(const {id,r} of jobs){cleanReviewRuns.delete(id);const part=await tempReview.clean(r,[...r.files.keys()]);for(const k of Object.keys(result))result[k]+=part[k];}
+    logLine({t:Date.now(),recommendedReview:result});return {result};
+  }finally{cleanReviewBusy=false;}
+});
+h('cl:chooseEmptyFolder',async()=>{
+  if(!win.isWin||!mainWin)return {error:'clScanUnavailable'};
+  if(emptyReviewBusy)return {error:'twBusy'};
+  emptyReviewBusy=true;
+  try {
+    const r=await dialog.showOpenDialog(mainWin,{properties:['openDirectory','dontAddToRecent']});
+    if(r.canceled)return {canceled:true};
+    const denied=[process.env.SystemRoot,process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.ProgramData,process.env.APPDATA,process.env.LOCALAPPDATA,process.env.OneDrive,process.env.OneDriveCommercial,process.env.OneDriveConsumer,app.getPath('userData'),path.dirname(process.execPath)];
+    const candidate=r.filePaths[0];
+    if(!cleanReview.eligibleRoot(candidate,denied)){emptyReviewScope=null;return {error:'clScopeBlocked'};}
+    emptyReviewScope={root:candidate,denied,token:crypto.randomUUID()};return {root:candidate,token:emptyReviewScope.token};
+  } finally{emptyReviewBusy=false;}
+});
+h('cl:scanEmpty',async (token,options)=>{
+  if(!win.isWin||!emptyReviewScope||token!==emptyReviewScope.token)return {error:'clScopeBlocked'};
+  if(emptyReviewBusy)return {error:'twBusy'};
+  emptyReviewBusy=true;
+  try{return await cleanReview.scanEmpty(emptyReviewScope.root,options,{denied:emptyReviewScope.denied});}
+  finally{emptyReviewBusy=false;}
+});
 
 h('tray:set', async (o) => {
   const cur = readSettings(); const next = { ...cur, trayAsked: true };
