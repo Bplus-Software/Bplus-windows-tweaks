@@ -3,7 +3,10 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),p=require('node
 const {app,BrowserWindow,dialog}=require('electron');
 const {execFile}=require('node:child_process');
 assert.equal(process.platform,'win32');assert.equal(process.env.GITHUB_ACTIONS,'true');
-const root=fs.mkdtempSync(p.join(process.env.RUNNER_TEMP,'TweaksDialogProfile-'));
+const checkedRoot=process.env.TWEAKS_QA_DIALOG_ROOT;
+assert.equal(p.dirname(checkedRoot),process.env.RUNNER_TEMP);
+assert.match(p.basename(checkedRoot),/^TweaksCleanerDialogQA-[a-f0-9]{32}$/);
+const root=fs.mkdtempSync(p.join(checkedRoot,'profile-run-'));
 app.setPath('userData',p.join(root,'profile'));fs.mkdirSync(app.getPath('userData'));
 fs.writeFileSync(p.join(app.getPath('userData'),'settings.json'),'{"autoCheck":false,"trayAsked":true,"fdCtx":false,"lang":"en"}');
 const scratch=p.join(root,'disposable-cache');fs.mkdirSync(scratch);
@@ -78,6 +81,7 @@ app.whenReady().then(async()=>{
  const cancel=await rpc('cl:commit',args);assert.equal(cancel.canceled,true,JSON.stringify(cancel));assert.ok(fs.existsSync(file));
  const confirmed=await rpc('cl:commit',args);assert.equal(confirmed.result?.deleted,1,JSON.stringify(confirmed));assert.ok(!fs.existsSync(file));assert.equal(dialogCalls,2);
  console.log(native?'PASS CLEANER NATIVE DIALOG: Windows displayed the permanent-delete prompt; native Cancel kept the reviewed file and native Delete selected removed only that fixture.':'PASS CLEANER WINDOWS IPC: verified default Cancel and two modeled dialog decisions against real Windows file I/O; Cancel kept the fixture and explicit confirmation removed only that fixture.');
- fs.rmSync(root,{force:true,recursive:true});app.exit(0);
+ // Electron may hold profile caches open until it exits. The outer runner owns cleanup.
+ app.exit(0);
 }).catch(e=>{console.error('Native cleaner dialog failed: '+e.message);app.exit(1);});
 setTimeout(()=>{console.error('Native cleaner dialog timed out');app.exit(1);},52000).unref();
