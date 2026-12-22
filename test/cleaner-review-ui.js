@@ -42,7 +42,7 @@ app.whenReady().then(async()=>{
   await until('typeof state!=="undefined" && !!state.boot');
   await js("const badge=h('div',{id:'fixture-badge',style:'position:fixed;bottom:7px;inset-inline-end:12px;z-index:70;border-radius:6px;border:1px solid #5e708a;background:#1b2230;color:#fff;padding:3px 10px;font-size:12px;pointer-events:none'},'بيانات اختبار');document.body.append(badge);");
   await until("state.dash?.score===98 && document.querySelector('#dvType')?.textContent==='SSD'");await shot('tweaks-0319-01-dashboard-ar');
-  await click('clOpenPreset');assert.deepEqual(await chosen(),[true,true,false]);assert.equal(scans.length,0);assert.equal(mutations.length,0);assert.equal(confirmations.length,0);
+  await js("go('clean')");await click('clOpenPreset');assert.deepEqual(await chosen(),[true,true,false]);assert.equal(scans.length,0);assert.equal(mutations.length,0);assert.equal(confirmations.length,0);
   await shot('tweaks-0319-02-recommended-ar');
   assert.equal((await js("window.api.invoke('cl:scan',['prefetch'])")).error,'clScanUnavailable');
   assert.equal((await js("window.api.invoke('cl:commit',[{id:'oldUser',token:'wrong'}])")).error,'twRescan');

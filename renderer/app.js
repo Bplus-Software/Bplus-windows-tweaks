@@ -63,7 +63,7 @@ const MSG = [[/^Needs administrator$/, 'needsAdmin'], [/^Bad drive letter$/, 'mB
 function M(s) { if (typeof s !== 'string') return s; for (const [re, k] of MSG) { const m = s.match(re); if (m) return T(k).replace('{n}', m[1] || ''); } return s; }
 function tmsg(r) { if (r && typeof r === 'object') { if (Array.isArray(r)) r.forEach(tmsg); else if (typeof r.msg === 'string') r.msg = M(r.msg); } return r; }
 const call = (ch, ...a) => (window.__mock ? Promise.resolve(window.__mock(ch, ...a)) : window.api.invoke(ch, ...a).then(tmsg)); // __mock exists only in the smoke test
-const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['problems', 'apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['guard', 'forcedel', 'restore']]];
+const groups = [['overview', ['dashboard']], ['cleanG', ['clean', 'registry', 'duplicates', 'disk', 'diskmap', 'privacy']], ['speedG', ['optimize', 'startup', 'services', 'tasks', 'game']], ['toolsG', ['drivers', 'problems', 'apps', 'swupdate', 'ctx', 'network', 'device', 'msapps']], ['diskG', ['diskopt', 'badsectors', 'health']], ['safetyG', ['guard', 'forcedel', 'restore']]];
 const pages = [...groups.flatMap((g) => g[1]), 'settings'];
 const navName = (p) => T('nav_' + p);
 
@@ -106,16 +106,16 @@ function go(p) { state.page = p; renderNav(); renderPage(); }
 function renderPage() {
   const m = $('#main'); m.replaceChildren();
   if (!state.boot.isWin) m.append(h('div', { class: 'banner' }, T('notWindows')));
-  ({ dashboard, clean: tempReviewEntry, optimize, startup: startupReviewEntry, apps: roadmapApps, disk, privacy, restore, settings, registry: registryReview, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: diskHealthReview, network: networkPage, diskmap: spaceReview, device: roadmapDevice, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, forcedel: forcedelPage, problems: roadmapProblems }[state.page])(m);
+  ({ dashboard, clean: tempReviewEntry, optimize, startup: startupReviewEntry, apps: roadmapApps, disk, privacy, restore, settings, registry: registryReview, duplicates: duplicatesPage, services: servicesPage, tasks: tasksPage, game: gamePage, swupdate: swupdatePage, ctx: ctxPage, health: diskHealthReview, network: networkPage, diskmap: spaceReview, device: roadmapDevice, badsectors: badSectorsPage, msapps: msAppsPage, diskopt: diskOptPage, guard: guardPage, drivers: missingDrivers, forcedel: forcedelPage, problems: roadmapProblems }[state.page])(m);
 }
 
 // ---------- Dashboard ----------
 async function dashboard(m) {
   m.append(h('h1', {}, T('dashboard')));
-  m.append(twBar(cl('Preset'),cl('ShortcutHint'),twButton(cl('OpenPreset'),()=>{state.cleanPreset=true;go('clean');},'')));
+  m.append(twBar(T('analyzeHeading'),T('analyzeHint'),h('button',{id:'anBtn',onclick:runScore},T('analyze'))));
+  m.querySelector('.tw-bar').style.position='static';
   rmProcessPanel(m);
   const box = h('div', {}); m.append(box);
-  const row = h('div', { class: 'row' }, h('button', { id: 'anBtn', onclick: runScore }, T('analyze')));
   async function runScore() {
     const btn = $('#anBtn');
     if (!btn || btn.disabled) return;
@@ -176,7 +176,6 @@ async function dashboard(m) {
     box.replaceChildren(dm);
     drawRecs(); fillDrive();
   }
-  m.append(row);
   draw(); // immediate: placeholders, or the last full result when the page is opened again
   if (!state.dash) { call('sys:info').then((x) => { if (!state.dash && x && !x.error && $('#anBtn')) { state.sysPart = x; state.sys = x; draw(); } }); runScore(); }
   async function showDrive() {
@@ -705,7 +704,7 @@ function bootSettings(s) {
   const repair = h('button', { class: 'sec', hidden: true, onclick: () => setBoot(true) }, T('bootRepair'));
   const enabled = h('input', { type: 'checkbox', checked: !!s.bootPopup, disabled: !state.boot.isWin, onchange: (e) => setBoot(e.target.checked) });
   const keys = { registered: 'bootStatusRegistered', disabled: 'bootStatusDisabled', missing: 'bootStatusMissing', mismatch: 'bootStatusMismatch', unknown: 'bootStatusUnknown' };
-  const traceKeys = { started:'bootTraceStarted', shownNoReading:'bootTraceNoReading', shownWithReading:'bootTraceShown', alreadyShown:'bootTraceDuplicate', windowFailed:'bootTraceFailed' };
+  const traceKeys = { started:'bootTraceStarted', shownPending:'bootTracePending', shownNoReading:'bootTraceNoReading', shownWithReading:'bootTraceShown', alreadyShown:'bootTraceDuplicate', windowFailed:'bootTraceFailed' };
   const paint = (result, trace) => {
     status.textContent = T(!state.boot.isWin ? 'bootStatusNotWindows' : !s.bootPopup ? 'bootStatusOff' : keys[result] || 'bootStatusUnknown');
     repair.hidden = !s.bootPopup || !['missing','mismatch'].includes(result);
@@ -713,7 +712,7 @@ function bootSettings(s) {
     if (!traceLine.hidden) {
       const at = Number(trace?.at), key = traceKeys[trace?.phase];
       traceLine.textContent = key && Number.isFinite(at) && at > 0
-        ? T(key) + ' (' + new Date(at).toLocaleString(state.lang) + ')' : T('bootTraceMissing');
+        ? T(key) + ' (' + new Date(at).toLocaleString(state.lang) + ')' + (Number.isFinite(trace.firstFrameMs)?' · '+T('bootTraceFrame').replace('{n}',new Intl.NumberFormat(state.lang,{maximumFractionDigits:1}).format(trace.firstFrameMs/1000)):'') + (Number.isFinite(trace.readingMs)?' · '+T('bootTraceReading').replace('{n}',new Intl.NumberFormat(state.lang,{maximumFractionDigits:1}).format(trace.readingMs/1000)):'') : T('bootTraceMissing');
     }
   };
   async function setBoot(on) {

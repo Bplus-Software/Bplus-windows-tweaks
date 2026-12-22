@@ -23,16 +23,18 @@ if (mode !== 'preview') {
   require('../lib/win').isWin = true; // Only the host integration test; no Windows operations run.
   const boot = require('../lib/boot');
   require('../lib/boot-card').readDevice = async () => mode === 'missing' ? { windowsLang } : { windowsLang, cpuMHz:3200, ramBytes:17179869184 };
-  const wait = boot.waitForBoot;
-  boot.waitForBoot = (opts) => wait({ ...opts, read: async () => ({bootId:winBoot, secs:mode === 'missing' ? null : 29, mainSecs:21, postSecs:8}), session: async () => actualSession, delays: [0,0] });
-  if (mode === 'duplicate' || mode === 'relogin') fs.writeFileSync(marker,JSON.stringify({bootId:winBoot,identity:boot.popupIdentity(winBoot,mode === 'duplicate' ? actualSession : 'S-1-5-5-0-41')}));
+  app.getPreferredSystemLanguages=()=>[windowsLang];
+  boot.logonId=async()=>actualSession;
+  boot.bootInfo=async()=>({bootId:winBoot,secs:mode==='missing'?null:29,mainSecs:21,postSecs:8});
+  boot.bootKind=async()=>null;
+  if(mode==='duplicate'||mode==='relogin')fs.writeFileSync(marker,JSON.stringify({bootId:winBoot,launchBoot:Date.now()-os.uptime()*1000,identity:boot.popupIdentity(winBoot,mode==='duplicate'?actualSession:'S-1-5-5-0-41')}));
 }
 require('../main');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const snap = async (name, w, rect) => { if (process.env.BOOT_SHOTS) { await sleep(350); fs.writeFileSync(path.join(process.env.BOOT_SHOTS, name + '.png'), (await w.capturePage(rect)).toPNG()); } };
 const pop = () => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/boot.html'));
 const until = async (pred, desc) => {
-  for (let i=0; i<80; i++) { const v = await pred(); if (v) return v; await sleep(100); }
+  for (let i=0; i<120; i++) { const v = await pred(); if (v) return v; await sleep(100); }
   throw Error('Timed out: ' + desc);
 };
 const finish = (e) => { if (e) errors.push(e.stack || String(e)); console.log(errors.length ? errors.join('\n') : 'BOOT UI OK: ' + mode); process.exitCode = errors.length ? 1 : 0; fs.rmSync(tmp,{recursive:true,force:true}); };
@@ -78,7 +80,7 @@ app.on('will-quit', (e) => {
     await wc.executeJavaScript("delete window.__mock; state.boot.isWin=false; state.boot.settings.lang='en'; applyLang(); go('settings'); void 0");
     await wc.executeJavaScript("[...document.querySelectorAll('#main button')].find(b=>b.textContent===T('bootPreview')).click(); void 0");
     const p = await until(() => pop()?.isVisible() && pop(), 'preview shown');
-    assert.equal(await p.webContents.executeJavaScript("document.querySelector('#sample').textContent"), 'Preview · Sample');
+    assert.equal(await p.webContents.executeJavaScript("document.querySelector('#sample').textContent"), 'Faster than usual');
     assert.match(await p.webContents.executeJavaScript('document.body.innerText'),/Example startup time\s+27 sec/);
     assert.ok(!fs.existsSync(marker)); assert.ok(!fs.existsSync(trace));
     await snap('tweaks-startup-preview-real', p);
@@ -90,8 +92,8 @@ app.on('will-quit', (e) => {
   }
   const p = await until(() => pop()?.isVisible() && pop(), 'sign-in card shown');
   const seen = JSON.parse(fs.readFileSync(marker,'utf8'));
-  assert.equal(seen.identity, require('../lib/boot').popupIdentity(winBoot,actualSession));
-  assert.equal(JSON.parse(fs.readFileSync(trace,'utf8')).phase, fresh ? 'shownWithReading' : 'shownNoReading');
+  assert.equal(seen.session, actualSession);
+  await until(()=>JSON.parse(fs.readFileSync(trace,'utf8')).phase===(fresh?'shownWithReading':'shownNoReading'),'reading settled');
   const text = await p.webContents.executeJavaScript('document.body.innerText');
   if (fresh) {
     assert.match(text,mode === 'fresh' ? /(?:٢٩|29) ثانية/ : /29 sec/);
@@ -104,7 +106,7 @@ app.on('will-quit', (e) => {
     assert.match(text,/Startup time unavailable/);
     assert.doesNotMatch(text,/\d+ sec/);
     assert.equal(await p.webContents.executeJavaScript("document.querySelector('#mainSecs').textContent"),'Not available');
-    assert.equal(await p.webContents.executeJavaScript("!!document.querySelector('.mid svg')"),false);
+    assert.equal(await p.webContents.executeJavaScript("!document.querySelector('#timed').hidden"),false);
   }
   const wa = require('electron').screen.getPrimaryDisplay().workArea, b = p.getBounds();
   assert.equal(b.x, windowsLang.startsWith('ar') ? wa.x + 12 : wa.x + wa.width - b.width - 12);

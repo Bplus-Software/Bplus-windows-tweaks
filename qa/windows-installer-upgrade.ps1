@@ -30,22 +30,22 @@ try {
   if(-not(Test-Path -LiteralPath $nsis)){Native 'choco.exe' @('install','nsis','--yes','--no-progress')}
   if(-not(Test-Path -LiteralPath $nsis)){$nsis=(Get-Command makensis.exe -ErrorAction Stop).Source}
   Push-Location build
-  try {Native $nsis @('/V2',('/DSRC='+ (Join-Path $repo 'dist\win-unpacked')),('/DOUTFILE='+$setup),'/DVERSION=0.3.21','/DCOMPRESSOR=/SOLID zlib','installer.nsi')}
+  try {Native $nsis @('/V2',('/DSRC='+ (Join-Path $repo 'dist\win-unpacked')),('/DOUTFILE='+$setup),'/DVERSION=0.3.22','/DCOMPRESSOR=/SOLID zlib','installer.nsi')}
   finally {Pop-Location}
   $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
   Write-Host "CI_BUILD_SHA256=$hash"
-  Write-Host ('CI matches private installer bytes: '+($hash -eq '1d132a7903eb5eb11b958839bf3dc5064af6ef3e9e7eddcbffc42a1e49aff6cb'))
+  Write-Host ('CI matches private installer bytes: '+($hash -eq 'c1180f091abddcde59cf84cd1046b21d6954699a843fedce74b7829dae8a4873'))
   Setup $setup
-  if(-not(IsVersion '0.3.21')){throw 'Clean install output is not 0.3.21'}
+  if(-not(IsVersion '0.3.22')){throw 'Clean install output is not 0.3.22'}
   ColdLaunch
   Write-Host 'PASS native Windows silent clean install and installed executable cold-launch survival.'
   Setup $uninstall
   if(Test-Path -LiteralPath $exe){throw 'Uninstall left the installed binary'}
   Write-Host 'PASS native Windows uninstall on disposable VM.'
-  Invoke-WebRequest -UseBasicParsing 'https://github.com/Bplus-Software/Bplus-windows-tweaks/releases/download/v0.3.20/Bplus-Windows-Tweaks-Setup-0.3.20.exe' -OutFile $prev
-  if((Get-FileHash -Algorithm SHA256 -LiteralPath $prev).Hash -ne '81c8a4e78e3f378e09e0300d2db9718e464bb0d6d963f14a1568f09d47e0d528'){throw 'Published baseline SHA-256 mismatch'}
+  Invoke-WebRequest -UseBasicParsing 'https://github.com/Bplus-Software/Bplus-windows-tweaks/releases/download/v0.3.21/Bplus-Windows-Tweaks-Setup-0.3.21.exe' -OutFile $prev
+  if((Get-FileHash -Algorithm SHA256 -LiteralPath $prev).Hash -ne '1d132a7903eb5eb11b958839bf3dc5064af6ef3e9e7eddcbffc42a1e49aff6cb'){throw 'Published baseline SHA-256 mismatch'}
   Setup $prev
-  if(-not(IsVersion '0.3.20')){throw 'Expected baseline 0.3.20 after install'}
+  if(-not(IsVersion '0.3.21')){throw 'Expected baseline 0.3.21 after install'}
   ColdLaunch
   [IO.File]::WriteAllText($pref,$settings)
   $env:TWEAKS_QA_SETUP=$setup
@@ -53,13 +53,13 @@ try {
   Native 'node.exe' @('qa/windows-updater.cjs')
   for($i=0;$i -lt 100;$i++){
     Start-Sleep -Seconds 1
-    if((IsVersion '0.3.21') -and -not(Get-Process 'Bplus-Windows-Tweaks-Setup-0.3.21-QA' -ErrorAction SilentlyContinue)){break}
+    if((IsVersion '0.3.22') -and -not(Get-Process 'Bplus-Windows-Tweaks-Setup-0.3.22-QA' -ErrorAction SilentlyContinue)){break}
   }
-  if(-not(IsVersion '0.3.21')){throw 'Updater did not upgrade to installed 0.3.21'}
+  if(-not(IsVersion '0.3.22')){throw 'Updater did not upgrade to installed 0.3.22'}
   StopTestApp
   if([IO.File]::ReadAllText($pref) -ne $settings){throw 'Upgrade did not preserve the fixture profile'}
   ColdLaunch
-  Write-Host 'PASS actual published 0.3.20 to CI 0.3.21 upgrade, synthetic settings preserved, post-upgrade cold launch.'
+  Write-Host 'PASS actual published 0.3.21 to CI 0.3.22 upgrade, synthetic settings preserved, post-upgrade cold launch.'
   Write-Host 'NOT TESTED: exact private installer unless hash matched, end-user Windows 11 dialog/UAC, battery hardware, live update discovery or manual update UI.'
 } finally {
   StopTestApp

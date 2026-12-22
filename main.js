@@ -36,6 +36,7 @@ const leftovers = require('./lib/leftovers');
 const fixes = require('./lib/fixes');
 const roadmap = require('./lib/roadmap');
 const appQueue = require('./lib/app-queue');
+const driverReview = require('./lib/driver-review');
 
 const dataDir = () => app.getPath('userData');
 const settingsFile = () => path.join(dataDir(), 'settings.json');
@@ -178,12 +179,12 @@ function lastShownBoot() {
   } catch (_) { return null; }
 }
 const bootTraceFile = () => path.join(dataDir(), 'boot-popup-status.json');
-function recordBootTrace(phase) {
-  try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(bootTraceFile(), JSON.stringify({ phase, at: Date.now() })); } catch (_) {}
+function recordBootTrace(phase, timing={}) {
+  try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(bootTraceFile(), JSON.stringify({ phase, at: Date.now(), ...timing })); } catch (_) {}
 }
 function readBootTrace() { try { return JSON.parse(fs.readFileSync(bootTraceFile(), 'utf8')); } catch (_) { return null; } }
 
-function showBootCard({ secs = null, mainSecs = null, postSecs = null, device = {}, preview = false, onShown = () => {} } = {}) {
+function showBootCard({ secs = null, mainSecs = null, postSecs = null, device = {}, preview = false, loading = false, speed = null, onWindow = () => {}, onShown = () => {} } = {}) {
   if (popWin && !popWin.isDestroyed()) return true;
   const s = readSettings();
   // Placement tracks the Windows display language, not an app language override
@@ -196,7 +197,7 @@ function showBootCard({ secs = null, mainSecs = null, postSecs = null, device = 
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   w.webContents.on('will-navigate', (e) => e.preventDefault());
   w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  const qs = new URLSearchParams({ secs: secs ?? '', mainSecs: mainSecs ?? '', postSecs: postSecs ?? '', cpuMHz: device.cpuMHz ?? '', ramBytes: device.ramBytes ?? '', preview: preview ? '1' : '0', lang, theme: s.theme === 'light' ? 'light' : 'dark' });
+  const qs = new URLSearchParams({ secs: secs ?? '', mainSecs: mainSecs ?? '', postSecs: postSecs ?? '', cpuMHz: device.cpuMHz ?? '', ramBytes: device.ramBytes ?? '', preview: preview ? '1' : '0', loading: loading?'1':'0', speed: speed||'', lang, theme: s.theme === 'light' ? 'light' : 'dark' });
   let loaded = false, visible = false;
   const startWhenReady = () => {
     if (!loaded || !visible || w.isDestroyed()) return;
@@ -207,32 +208,75 @@ function showBootCard({ secs = null, mainSecs = null, postSecs = null, device = 
   w.once('ready-to-show', () => w.showInactive());
   w.once('show', () => { visible = true; startWhenReady(); });
   w.on('closed', () => { if (popWin === w) popWin = null; if (POPUP) app.quit(); });
+  onWindow(w);
   w.loadFile(path.join(__dirname, 'renderer', 'boot.html'), { search: qs.toString() }).catch(() => { if (!preview) recordBootTrace('windowFailed'); if (!w.isDestroyed()) w.close(); });
   return true;
 }
+const bootHistoryPath=()=>path.join(dataDir(),'boot-reading-history.json');
+function bootHistory(){
+ try {
+  if(fs.statSync(bootHistoryPath()).size>40000)return [];
+  const r=JSON.parse(fs.readFileSync(bootHistoryPath(),'utf8'));
+  return Array.isArray(r)?r.filter(x=>x&&/^\d{10,16}$/.test(x.id)&&['full','hybrid'].includes(x.kind)&&Number.isSafeInteger(x.secs)&&x.secs>0&&x.secs<=1800).slice(-24):[];
+ }catch{return [];}
+}
+function saveBootReading(rows){
+ const tmp=bootHistoryPath()+'.'+crypto.randomUUID()+'.tmp';
+ try{fs.writeFileSync(tmp,JSON.stringify(rows),{flag:'wx'});fs.renameSync(tmp,bootHistoryPath());}
+ catch{}finally{try{fs.rmSync(tmp,{force:true});}catch{}}
+}
 async function runBootPopup() {
-  const enabled = () => win.isWin && readSettings().bootPopup;
-  if (!enabled()) { app.quit(); return; }
-  recordBootTrace('started');
-  const deviceReading = bootCard.readDevice().catch(() => ({}));
-  const info = await boot.waitForBoot({ read: () => boot.bootInfo(4000, true), isEnabled: enabled, lastShown: lastShownBoot() });
-  if (!info || !enabled()) { if (enabled() && !info) recordBootTrace('alreadyShown'); app.quit(); return; }
-  // Claim this sign-in across overlapping helper launches. Ignore an abandoned lock
-  // after three minutes; don't record the card as seen until the window shows.
-  const lock = path.join(dataDir(), 'boot-popup-' + (info.identity || 'unknown') + '.lock');
-  fs.mkdirSync(dataDir(), { recursive: true });
-  try {
-    if (Date.now() - fs.statSync(lock).mtimeMs > 180000) fs.unlinkSync(lock);
-  } catch (_) {}
-  try { fs.writeFileSync(lock, '', { flag: 'wx' }); } catch (e) { if (e.code === 'EEXIST') { app.quit(); return; } throw e; }
-  app.once('will-quit', () => { try { fs.unlinkSync(lock); } catch (_) {} });
-  if (info.identity && lastShownBoot()?.identity === info.identity) { recordBootTrace('alreadyShown'); app.quit(); return; }
-  const device = await deviceReading;
-  if (!enabled()) { app.quit(); return; }
-  showBootCard({ ...info, device, onShown: () => {
-    recordBootTrace(info.secs == null ? 'shownNoReading' : 'shownWithReading');
-    if (info.identity || info.bootId) fs.writeFileSync(shownBoot(), JSON.stringify({ bootId: info.bootId, identity: info.identity }));
-  } });
+  const enabled=()=>win.isWin&&readSettings().bootPopup;
+  if(!enabled()){app.quit();return;}
+  const began=Date.now();recordBootTrace('started');
+  // Launch both native reads before waiting for the logon id. Neither may block card creation.
+  const lookup=()=>Promise.resolve().then(()=>boot.bootInfo(2800,true)).catch(()=>null);
+  const first=lookup(),hardware=Promise.resolve().then(()=>bootCard.readDevice()).catch(()=>({}));
+  const logon=await boot.logonId().catch(()=>null);
+  const session=typeof logon==='string'&&/^S-1-5-5-\d+-\d+$/i.test(logon)?logon.toUpperCase():null;
+  if(!enabled()){app.quit();return;}
+  const previous=lastShownBoot();
+  const launchBoot=Date.now()-Math.round(require('node:os').uptime()*1000);
+  const oldBoot=Number(previous?.launchBoot||previous?.bootId);
+  if(session&&Number.isFinite(oldBoot)&&Math.abs(launchBoot-oldBoot)<60000&&(previous?.session===session||previous?.identity?.endsWith('-'+session))){recordBootTrace('alreadyShown');app.quit();return;}
+  const lock=path.join(dataDir(),'boot-popup-'+(session||'active')+'.lock');
+  fs.mkdirSync(dataDir(),{recursive:true});
+  try{if(Date.now()-fs.statSync(lock).mtimeMs>180000)fs.unlinkSync(lock);}catch{}
+  try{fs.writeFileSync(lock,'',{flag:'wx'});}catch(e){if(e.code==='EEXIST'){app.quit();return;}throw e;}
+  app.once('will-quit',()=>{try{fs.unlinkSync(lock);}catch{}});
+  const data={pending:true,hardwarePending:true,secs:null,mainSecs:null,postSecs:null};let window,visible=false,shownAt=null,activeId=null;
+  const publish=()=>{
+   if(!window||window.isDestroyed()||!visible||!enabled())return;
+   window.webContents.send('boot:data',{...data});
+  };
+  showBootCard({loading:true,onWindow:w=>{window=w;},onShown:()=>{
+   shownAt=Date.now();visible=true;
+   recordBootTrace(data.secs?'shownWithReading':data.pending?'shownPending':'shownNoReading',{firstFrameMs:shownAt-began,readingMs:data.secs?shownAt-began:null});
+   if(session)try{fs.writeFileSync(shownBoot(),JSON.stringify({session,launchBoot,bootId:activeId||previous?.bootId||null}));}catch{}
+   publish();
+  }});
+  void hardware.then(device=>{data.hardwarePending=false;data.cpuMHz=device?.cpuMHz;data.ramBytes=device?.ramBytes;publish();});
+  const stillOpen=()=>window&&!window.isDestroyed()&&enabled();
+  for(let i=0;i<3&&stillOpen();i++){
+   if(i)await new Promise(resolve=>setTimeout(resolve,900));
+   if(!stillOpen())return;
+   const r=await (i?lookup():first);
+   if(!stillOpen())return;
+   const bootMs=Number(r?.bootId),age=Date.now()-bootMs;
+   if(!r?.bootId||!Number.isFinite(bootMs)||age<0||age>600000||r.bootId===previous?.bootId)continue;
+   if(!Number.isSafeInteger(r.secs)||r.secs<=0||r.secs>1800)continue;
+   activeId=r.bootId;Object.assign(data,{pending:false,secs:r.secs,mainSecs:r.mainSecs,postSecs:r.postSecs});
+   publish();
+   if(shownAt){recordBootTrace('shownWithReading',{firstFrameMs:shownAt-began,readingMs:Date.now()-began});if(session)try{fs.writeFileSync(shownBoot(),JSON.stringify({session,launchBoot,bootId:activeId}));}catch{}}
+   void boot.bootKind(r.bootId).then(kind=>{
+    if(!kind||!enabled())return;
+    const history=bootHistory();data.speed=boot.speedLabel(r.secs,history.filter(x=>x.kind===kind&&x.id!==r.bootId).slice(-8).map(x=>x.secs));
+    if(!history.some(x=>x.id===r.bootId))saveBootReading([...history,{id:r.bootId,kind,secs:r.secs}].slice(-24));
+    publish();
+   }).catch(()=>{});
+   return;
+  }
+  if(stillOpen()){data.pending=false;publish();if(shownAt)recordBootTrace('shownNoReading',{firstFrameMs:shownAt-began,readingMs:null});}
 }
 
 app.whenReady().then(async () => {
@@ -442,13 +486,24 @@ h('tray:set', async (o) => {
   const saved = { ...readSettings(), tray: next.tray, trayAsked: true, trayStart: next.trayStart };
   writeSettings(saved); ensureTray(saved.tray); return { ok: true, settings: saved };
 });
+const dr=driverReview.create({confirm:async(name,match)=>{
+ const ar=tl()===TL.ar;
+ const r=await dialog.showMessageBox(mainWin,{type:'warning',noLink:true,defaultId:1,cancelId:1,
+  buttons:ar?['نزّل وثبّت التعريف','إلغاء']:['Download and install driver','Cancel'],
+  message:ar?'تنزيل وتثبيت التعريف المحدّد من Windows Update؟':'Download and install the selected driver from Windows Update?',
+  detail:[name,match.title,match.vendor,'Windows Update'].filter(Boolean).join('\n')});
+ return r.response===0;
+}});
+cleanerMain('drivers:scan',()=>progress.track(1,()=>dr.scan()));
+cleanerMain('drivers:install',token=>progress.track(2,()=>dr.install(token)));
+cleanerMain('drivers:windows',async()=>{await shell.openExternal('ms-settings:windowsupdate-optionalupdates');return true;});
 h('boot:status', async () => ({ status: await boot.registration(process.execPath), trace: readBootTrace() }));
 h('boot:set', async (on) => {
   const result = await boot.setRegistration(process.execPath, !!on);
   if (result.ok) writeSettings({ ...readSettings(), bootPopup: !!on });
   return { ...result, trace: readBootTrace() };
 });
-h('boot:preview', async () => POPUP ? false : showBootCard({ secs: 27, mainSecs: 18, postSecs: 9, device: { windowsLang: (await bootCard.readDevice().catch(() => ({}))).windowsLang, cpuMHz: 3200, ramBytes: 17179869184 }, preview: true }));
+h('boot:preview', async () => POPUP ? false : showBootCard({ secs: 27, mainSecs: 18, postSecs: 9, device: { windowsLang: (await bootCard.readDevice().catch(() => ({}))).windowsLang, cpuMHz: 3200, ramBytes: 17179869184 }, preview: true,speed:'faster' }));
 ipcMain.handle('boot:open', (e) => {
   if (!popWin || popWin.isDestroyed() || popWin.webContents !== e.sender) return false;
   if (!POPUP) { showMain(); send('nav', 'startup'); return true; }
